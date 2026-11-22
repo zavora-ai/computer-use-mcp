@@ -16,7 +16,7 @@ everything); tools that do not exist on a platform are not listed; the six share
 each (they were about half of all schema bytes); `approval_token` left every schema (it goes in the call's `_meta`);
 one `click {button, count}` replaced five schemas (the old names stay as tiny aliases); each tool carries two `_meta`
 fields instead of seven. `COMPUTER_USE_ADVERTISE_APPROVAL_TOKEN=true` and `COMPUTER_USE_FULL_WIRE_META=true` restore the
-old shapes. Byte budgets (`desktop` 48,000, `full` 88,000) are tests, so a new tool that pushes past them fails the build.
+old shapes. Byte budgets (`desktop` 50,000, `full` 90,000 since 8.0's `ask_person`; 48,000 and 88,000 before) are tests, so a new tool that pushes past them fails the build.
 
 Other 7.6 savings are in turns, not bytes: `wait_for_window`, `wait_for_text` and `wait_for_stable` replace
 sleep-and-screenshot loops, `read_window_text` with a `region` returns a few dozen tokens where a screenshot is an image,
@@ -145,7 +145,7 @@ wire size of `tools/list` over stdio, which adds framing and per-tool fields. Fo
 on macOS it prints 36 / 42 / 57 / 76 tools and 37,391 / 45,518 / 58,494 / 77,319
 characters, against 45,942 and 84,037 bytes measured on the wire for `desktop` and `full`. On 7.7.0 the wire sizes are
 44,324 bytes for `desktop` (37 tools: `run_steps` added, the click aliases listed only in `full`) and 82,698 for `full`
-(78 tools); 7.8.1's modifiers, held keys, mid-drag keys, pen pressure, keys held across calls and the pointer in captures bring them to 45,448 and 84,573, and 8.0's `export_steps`, `hand_off`, step `expect` and `frame`, and pointing at text bring them to 47,595 (39 tools) and 86,720 (80), with three long descriptions shortened to make room; `mouse_move` paths and `hand_off {done_when}` bring them to 47,912 and 87,037, with eight more descriptions shortened. These are
+(78 tools); 7.8.1's modifiers, held keys, mid-drag keys, pen pressure, keys held across calls and the pointer in captures bring them to 45,448 and 84,573, and 8.0's `export_steps`, `hand_off`, step `expect` and `frame`, and pointing at text bring them to 47,595 (39 tools) and 86,720 (80), with three long descriptions shortened to make room; `mouse_move` paths and `hand_off {done_when}` bring them to 47,912 and 87,037, with eight more descriptions shortened; 8.0's `ask_person` (the question card) brings them to 49,224 (40 tools) and 88,349 (81), and the budgets to 50,000 and 90,000. These are
 payload measurements,
 not claimed token savings. Compare actual input/cached/output token usage,
 completion time, successful outcomes, retries, and user interventions on the same

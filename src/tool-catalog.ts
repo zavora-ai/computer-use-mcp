@@ -171,6 +171,8 @@ export const TOOL_CATALOG: Record<string, ToolMeta> = {
   run_steps: CG_MUT('desktop'),
   // 8.0: the person's turn (sign-in, 2FA, CAPTCHA, payment); also what the server does by itself on a sign-in screen.
   hand_off: NONE_READ('core', { idempotentHint: false }),
+  // 8.0: a question on the status card (genui-shaped), answered there; finish asks to end the session.
+  ask_person: NONE_READ('core', { idempotentHint: false }),
   // 8.0 (P2-11): the actions that worked, as run_steps batches to replay.
   export_steps: NONE_READ('desktop', { idempotentHint: false }),
   mouse_move: CG_MUT('core'),
@@ -248,7 +250,7 @@ export const TOOL_CATALOG: Record<string, ToolMeta> = {
 
 /** v7.6 R7: the job of every tool (the instructions and get_tool_guide are organised by it). */
 const TOOL_JOBS: Record<ToolJob, readonly string[]> = {
-  meta: ['doctor', 'policy_status', 'get_tool_guide', 'get_tool_metadata', 'get_app_capabilities', 'discover_applications', 'set_target', 'get_target', 'control_status', 'export_steps', 'hand_off'],
+  meta: ['doctor', 'policy_status', 'get_tool_guide', 'get_tool_metadata', 'get_app_capabilities', 'discover_applications', 'set_target', 'get_target', 'control_status', 'export_steps', 'hand_off', 'ask_person'],
   observe: ['screenshot', 'zoom', 'snapshot', 'read_window_text', 'list_windows', 'get_window', 'get_cursor_window', 'get_frontmost_app',
     'list_running_apps', 'get_display_size', 'list_displays', 'cursor_position', 'read_clipboard', 'wait', 'wait_for_window', 'wait_for_text', 'wait_for_stable'],
   act: ['click', 'left_click', 'right_click', 'middle_click', 'double_click', 'triple_click', 'run_steps', 'click_text', 'mouse_move', 'left_click_drag', 'mouse_drag',

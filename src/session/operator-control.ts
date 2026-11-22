@@ -28,11 +28,12 @@ import { fileURLToPath } from 'node:url'
 import type { NativeModule } from '../native.js'
 import { compileSwiftHelper, defaultHelperCacheDir } from './macos-helper.js'
 import { StructuredToolError } from './errors.js'
+import type { CardAnswer, CardQuestion } from './ask-card.js'
 
 export type ControlState = 'running' | 'paused' | 'stopped'
 /** `takeover` (7.7.0, K5): the person used the mouse or keyboard while the agent was acting; it resumes when they stop. */
 /** `handoff` (8.0): the agent handed the desktop to the person (a sign-in, a 2FA code); it resumes when they say so. */
-export type ControlReason = 'person' | 'host' | 'emergency_stop' | 'session_closed' | 'takeover' | 'handoff'
+export type ControlReason = 'person' | 'host' | 'emergency_stop' | 'session_closed' | 'takeover' | 'handoff' | 'finished'
 /** 8.0: what the person was asked to do, and whether the server saw it (a sign-in screen) or the agent asked. */
 export interface ControlHandoff { kind: string; message: string; since: number; detected: boolean }
 export type ControlWaiting = 'user_active' | 'approval' | null
@@ -63,6 +64,8 @@ export interface CardFrame {
   watching?: { target: string; since: number } | null
   /** 8.0: the person's turn: what they were asked to do (cards that do not know the field show "paused"). */
   handoff?: { kind: string; message: string } | null
+  /** 8.0: a question for the person, answered on the card into `answer.json` (cards that do not know it ignore it). */
+  question?: CardQuestion | null
 }
 
 export interface ControlStatus extends Record<string, unknown> {
@@ -169,6 +172,7 @@ export class OperatorControl {
   #watcher: { close(): void } | undefined
   #dodgeSeq = 0
   #handoff: ControlHandoff | null = null
+  #question: CardQuestion | null = null
 
   constructor(options: {
     native?: Partial<Pick<NativeModule, 'triggerNativeEmergencyStop' | 'isNativeEmergencyStopActive'>>
@@ -217,6 +221,7 @@ export class OperatorControl {
       waiting: this.#waiting,
       watching: this.#watching ? { target: this.#watching.target, since: new Date(this.#watching.since).toISOString() } : null,
       handoff: this.#handoff ? { kind: this.#handoff.kind, message: this.#handoff.message, detected: this.#handoff.detected, since: new Date(this.#handoff.since).toISOString() } : null,
+      question: this.#question ? { id: this.#question.id, title: this.#question.title } : null,
       takeover: this.#takeover ? {
         enabled: true,
         movement: this.#takeover.movement ?? TAKEOVER_MOVEMENT,
@@ -308,6 +313,12 @@ export class OperatorControl {
     const at = new Date(this.#now()).toISOString()
     this.#lastRefused = { tool, at }
     this.#publish()
+    if (this.#state === 'stopped' && this.#reason === 'finished') {
+      return {
+        error: 'session_finished', status: this.#state, tool, since: new Date(this.#since).toISOString(), reason: this.#reason,
+        hint: 'The person ended the computer-use session on the card. Nothing on the desktop runs again; report what you did and finish.',
+      }
+    }
     if (this.#state === 'paused' && this.#reason === 'handoff' && this.#handoff) {
       return {
         error: 'handed_off',
@@ -446,6 +457,50 @@ export class OperatorControl {
     return true
   }
 
+  /** 8.0: whether a card can show a question (a presenter and its directory). */
+  hasCard(): boolean { return Boolean(this.#presenter && this.#directory) && !this.#closed }
+
+  /**
+   * 8.0: show a question on the card and wait for the person's answer (`answer.json` with the question's id), the
+   * timeout, a cancel, or the person stopping the agent. One question at a time.
+   */
+  async ask(question: CardQuestion, options: { timeoutMs: number; signal?: AbortSignal; pollMs?: number }): Promise<
+    { answered: true; answer: CardAnswer; waitedMs: number } | { answered: false; reason: 'no_card' | 'busy' | 'timeout' | 'cancelled' | 'stopped' | 'closed'; waitedMs: number }> {
+    const started = this.#now()
+    if (this.#closed) return { answered: false, reason: 'closed', waitedMs: 0 }
+    if (!this.hasCard()) return { answered: false, reason: 'no_card', waitedMs: 0 }
+    if (this.#question) return { answered: false, reason: 'busy', waitedMs: 0 }
+    const answerPath = join(this.#directory!, 'answer.json')
+    try { rmSync(answerPath, { force: true }) } catch { /* nothing stale */ }
+    this.#question = question
+    this.#ensurePresenter()
+    this.#publish()
+    const pollMs = options.pollMs ?? 150
+    try {
+      for (;;) {
+        let answer: CardAnswer | undefined
+        try { answer = JSON.parse(readFileSync(answerPath, 'utf8')) as CardAnswer } catch { answer = undefined }
+        if (answer && answer.id === question.id) return { answered: true, answer, waitedMs: this.#now() - started }
+        this.#refresh()
+        if (this.#closed) return { answered: false, reason: 'closed', waitedMs: this.#now() - started }
+        if (this.#state === 'stopped') return { answered: false, reason: 'stopped', waitedMs: this.#now() - started }
+        if (options.signal?.aborted) return { answered: false, reason: 'cancelled', waitedMs: this.#now() - started }
+        if (this.#now() - started >= options.timeoutMs) return { answered: false, reason: 'timeout', waitedMs: this.#now() - started }
+        await new Promise(resolve => setTimeout(resolve, pollMs))
+      }
+    } finally {
+      this.#question = null
+      try { rmSync(answerPath, { force: true }) } catch { /* the card may have it open */ }
+      this.#publish()
+    }
+  }
+
+  /** 8.0: the person ended the session from the end-of-work card. Stopped, without tripping the emergency latch. */
+  endSession(): void {
+    if (this.#closed || this.#state === 'stopped') return
+    this.#transition('stopped', 'finished')
+  }
+
   /** 8.0: the person said the handed-off task is done. Resumes only a hand-off, never a person's own pause. */
   endHandOff(): boolean {
     if (this.#closed || this.#state !== 'paused' || this.#reason !== 'handoff') return false
@@ -560,6 +615,7 @@ export class OperatorControl {
       platform: this.#platform,
       watching: this.#watching,
       handoff: this.#handoff ? { kind: this.#handoff.kind, message: this.#handoff.message } : null,
+      question: this.#question,
     }
     const payload = JSON.stringify(frame)
     if (payload === this.#lastFrame) return

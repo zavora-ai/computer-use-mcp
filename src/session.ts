@@ -43,6 +43,7 @@ import { handleCoreTool } from './session/core-handlers.js'
 import { findText, handleAgentDesktopTool, mapOcrLines, similarLines } from './session/agent-desktop-handlers.js'
 import { REDACTED, StepJournal, cleanArgs, exportSteps, holdsRedaction, textUnder, type JournalWindow, type RecordInput } from './session/step-journal.js'
 import { listClassifiedWindows, resolveAppWindow } from './session/window-select.js'
+import { buildQuestion, normaliseAnswer } from './session/ask-card.js'
 import { BROWSERS, authHandoffEnabled, focusWall, textWall, titleWall, typesText, wallMessage, type Wall } from './session/auth-wall.js'
 import { createMacosHelper, type MacosHelper } from './session/macos-helper.js'
 import { defaultPidDeliveryPath, PidDeliveryStore } from './session/pid-delivery.js'
@@ -608,6 +609,7 @@ export function createSession(opts: SessionOptions = {}): Session {
       if (tool === 'run_steps') return runSteps(args, signal, requestContext)
       if (tool === 'export_steps') return exportStepsTool(args)
       if (tool === 'hand_off') return handOffTool(args, signal)
+      if (tool === 'ask_person') return askPersonTool(args, signal)
       if (tool === 'agent_pointer' && typeof args.text === 'string' && args.text) return pointAtText(args, signal)
       const clientRoots = requestContext?.clientRoots ?? opts.getClientRoots?.()
       const extracted = await handleAdminTool(tool, args, {
@@ -1008,6 +1010,37 @@ export function createSession(opts: SessionOptions = {}): Session {
     }, opts.handOffPollMs ?? HANDOFF_POLL_MS)
     timer.unref?.()
     handOffWatch = timer
+  }
+
+  // 8.0: questions on the status card, so the person answers without switching apps; the end-of-work card ends it.
+  let askSeq = 0
+  const ASK_HINTS: Record<string, string> = {
+    no_card: 'No status card is showing here (Linux without COMPUTER_USE_STATUS_CARD=true, or the card is turned off): ask in the conversation instead.',
+    busy: 'Another question is still on the card; wait for its answer first.',
+    timeout: 'No answer in time; the person may be away. Ask again later, or in the conversation.',
+    cancelled: 'The call was cancelled before an answer came.',
+    stopped: 'The person stopped the agent; report what you have and finish.',
+    closed: 'The session is closed.',
+  }
+  async function askPersonTool(args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
+    const built = buildQuestion(args, `q${Date.now().toString(36)}${++askSeq}`)
+    if (!built.ok) return errJson({ error: built.error, tool: 'ask_person', message: built.message, hint: built.hint })
+    const timeoutMs = typeof args.timeout_ms === 'number' ? Math.min(1_800_000, Math.max(5_000, args.timeout_ms)) : 300_000
+    const result = await control.ask(built.question, { timeoutMs, ...(signal ? { signal } : {}) })
+    if (!result.answered) return okJson({ answered: false, reason: result.reason, waitedMs: result.waitedMs, hint: ASK_HINTS[result.reason] })
+    const answer = normaliseAnswer(built.question, result.answer)
+    if (built.question.finish && answer.action === 'end') {
+      // The person ended the session: stop, and give back what the session held.
+      control.endSession()
+      try { inputHandler.releaseHeldKeys() } catch { /* nothing held */ }
+      try { focus.restoreHidden() } catch { /* nothing hidden */ }
+      try { liveWatcher.close() } catch { /* not watching */ }
+      if (awakeTimer) clearTimeout(awakeTimer)
+      try { n.releaseDisplayAwake?.() } catch { /* best effort */ }
+      return okJson({ answered: true, action: 'end', finished: true, waitedMs: result.waitedMs,
+        hint: 'The person ended the computer-use session: nothing on the desktop runs again. Report what you did and finish.' })
+    }
+    return okJson({ answered: true, ...answer, waitedMs: result.waitedMs })
   }
 
   /** hand_off: ask the person to do something only they should do; done: they said it is finished. */

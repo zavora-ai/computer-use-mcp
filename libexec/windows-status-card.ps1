@@ -42,7 +42,8 @@ public static class ComputerUseCardNative {
     <TextBlock x:Name="Title" FontSize="13" FontWeight="SemiBold" Foreground="#1F2430" VerticalAlignment="Center" Text="Agent is using this PC"/>
    </StackPanel>
    <TextBlock x:Name="Action" Grid.Row="1" FontSize="12" Foreground="#5B6472" TextTrimming="CharacterEllipsis" Text="Idle"/>
-   <StackPanel Grid.Row="2" Margin="0,2,0,0">
+   <StackPanel Grid.Row="2" x:Name="Question" Margin="0,4,0,0" Visibility="Collapsed"/>
+   <StackPanel Grid.Row="2" x:Name="Recents" Margin="0,2,0,0">
     <TextBlock x:Name="Recent0" FontSize="11" Foreground="#8A919E" TextTrimming="CharacterEllipsis"/>
     <TextBlock x:Name="Recent1" FontSize="11" Foreground="#8A919E" TextTrimming="CharacterEllipsis"/>
     <TextBlock x:Name="Recent2" FontSize="11" Foreground="#8A919E" TextTrimming="CharacterEllipsis"/>
@@ -60,6 +61,7 @@ $window = [Windows.Markup.XamlReader]::Load($reader)
 $header = $window.FindName('Header'); $dot = $window.FindName('Dot'); $title = $window.FindName('Title')
 $action = $window.FindName('Action'); $pause = $window.FindName('Pause'); $stop = $window.FindName('Stop')
 $recent = @('Recent0', 'Recent1', 'Recent2') | ForEach-Object { $window.FindName($_) }
+$questionPanel = $window.FindName('Question'); $recentsPanel = $window.FindName('Recents')
 
 $area = [System.Windows.SystemParameters]::WorkArea
 $window.Left = $area.Right - $window.Width - 12
@@ -162,6 +164,79 @@ function Describe($item) {
   return $text
 }
 
+# 8.0: a question for the person (genui-shaped: title, rows, fields, buttons). The answer goes to answer.json, so the
+# person replies here instead of switching to the chat app; the server takes it and the card goes back to its lines.
+$script:questionId = $null; $script:fieldControls = @()
+function Add-QuestionText([string]$text, [double]$size, [string]$weight, [string]$color) {
+  $t = New-Object Windows.Controls.TextBlock; $t.Text = $text; $t.FontSize = $size; $t.TextWrapping = 'Wrap'; $t.Margin = '0,2,0,2'; $t.Foreground = $color
+  if ($weight) { $t.FontWeight = $weight }
+  [void]$questionPanel.Children.Add($t)
+}
+function Send-Answer([string]$choice) {
+  $values = @{}
+  foreach ($pair in $script:fieldControls) {
+    $f = $pair[0]; $c = $pair[1]
+    if ($c -is [Windows.Controls.CheckBox]) { $values[[string]$f.name] = [bool]$c.IsChecked }
+    elseif ($c -is [Windows.Controls.ComboBox]) { $values[[string]$f.name] = [string]$c.SelectedItem }
+    else { $values[[string]$f.name] = [string]$c.Text }
+  }
+  $json = @{ id = $script:questionId; action = $choice; values = $values } | ConvertTo-Json -Compress -Depth 4
+  Write-Atomic (Join-Path $Directory 'answer.json') $json
+  foreach ($child in $questionPanel.Children) { if ($child -is [Windows.Controls.StackPanel]) { foreach ($b in $child.Children) { $b.IsEnabled = $false } } }
+}
+function Show-Question($q) {
+  $id = if ($null -ne $q) { [string]$q.id } else { $null }
+  if ($id -eq $script:questionId) { return }
+  $script:questionId = $id; $questionPanel.Children.Clear(); $script:fieldControls = @()
+  if ($null -eq $q) {
+    $questionPanel.Visibility = 'Collapsed'; $recentsPanel.Visibility = 'Visible'
+    $window.SizeToContent = 'Manual'; $window.Height = 168; Publish-Geometry; return
+  }
+  $recentsPanel.Visibility = 'Collapsed'; $questionPanel.Visibility = 'Visible'
+  Add-QuestionText ($(if ($q.finish) { 'The agent is done' } else { 'The agent asks' })) 11 $null '#5B6472'
+  Add-QuestionText ([string]$q.title) 13 'SemiBold' '#1F2430'
+  if ($q.detail) { Add-QuestionText ([string]$q.detail) 12 $null '#5B6472' }
+  foreach ($row in @($q.rows)) { if ($row) { Add-QuestionText ("$($row.label): $($row.value)") 11 $null '#1F2430' } }
+  foreach ($field in @($q.fields)) {
+    if (-not $field) { continue }
+    switch ([string]$field.type) {
+      'checkbox' {
+        $c = New-Object Windows.Controls.CheckBox; $c.Content = [string]$field.label; $c.Margin = '0,4,0,2'
+        $c.IsChecked = ([string]$field.value -eq 'True' -or [string]$field.value -eq 'true')
+        [void]$questionPanel.Children.Add($c); $script:fieldControls += , @($field, $c)
+      }
+      'choice' {
+        Add-QuestionText ([string]$field.label) 11 $null '#5B6472'
+        $c = New-Object Windows.Controls.ComboBox; foreach ($o in @($field.options)) { [void]$c.Items.Add([string]$o) }
+        if ($field.value) { $c.SelectedItem = [string]$field.value } else { $c.SelectedIndex = 0 }
+        [void]$questionPanel.Children.Add($c); $script:fieldControls += , @($field, $c)
+      }
+      default {
+        Add-QuestionText ([string]$field.label) 11 $null '#5B6472'
+        $c = New-Object Windows.Controls.TextBox; $c.Text = [string]$field.value
+        if ([string]$field.type -eq 'longText') { $c.AcceptsReturn = $true; $c.TextWrapping = 'Wrap'; $c.Height = 48 }
+        [void]$questionPanel.Children.Add($c); $script:fieldControls += , @($field, $c)
+      }
+    }
+  }
+  $buttons = New-Object Windows.Controls.StackPanel; $buttons.Orientation = 'Horizontal'; $buttons.HorizontalAlignment = 'Right'; $buttons.Margin = '0,8,0,4'
+  $first = $true
+  foreach ($choice in @($q.actions)) {
+    $b = New-Object Windows.Controls.Button; $b.Content = [string]$choice.label; $b.MinWidth = 70; $b.Height = 26; $b.Margin = '8,0,0,0'; $b.Tag = [string]$choice.id
+    if ($first) { $b.IsDefault = $true; $first = $false }
+    $b.Add_Click({ param($source, $e) Send-Answer ([string]$source.Tag) })
+    [void]$buttons.Children.Add($b)
+  }
+  [void]$questionPanel.Children.Add($buttons)
+  # Grow to fit, keep the height explicit (the dodge code reads it), and stay on the work area.
+  $window.SizeToContent = 'Height'; $window.UpdateLayout()
+  $height = $window.ActualHeight; $window.SizeToContent = 'Manual'; $window.Height = $height
+  $area = [System.Windows.SystemParameters]::WorkArea
+  if ($window.Top + $height -gt $area.Bottom - 12) { $window.Top = [Math]::Max($area.Top + 12, $area.Bottom - 12 - $height) }
+  # Clicking into a text field activates the card (it is shown without activation, not barred from it).
+  Publish-Geometry
+}
+
 $timer = New-Object Windows.Threading.DispatcherTimer
 $timer.Interval = [TimeSpan]::FromMilliseconds(200)
 $timer.Add_Tick({
@@ -182,7 +257,10 @@ $timer.Add_Tick({
     $elapsed = if ($seconds -ge 3600) { '{0}:{1:00}:{2:00}' -f [int]($seconds / 3600), [int](($seconds % 3600) / 60), ($seconds % 60) } else { '{0}:{1:00}' -f [int]($seconds / 60), ($seconds % 60) }
   }
   $current = if ($null -ne $script:frame -and $script:frame.action) { Describe $script:frame.action } else { 'Idle' }
+  Show-Question $(if ($null -ne $script:frame) { $script:frame.question } else { $null })
+  if ($state -eq 'stopped' -and $null -ne $script:frame -and [string]$script:frame.reason -eq 'finished') { $state = 'finished' }
   switch ($state) {
+    'finished' { $dot.Fill = '#2E9E5B'; $title.Text = "Agent finished · $elapsed"; $action.Text = 'The work is done and the session has ended. Close this card.'; $pause.IsEnabled = $false; $stop.Content = 'Close'; $stop.IsEnabled = $true }
     'stopped' { $dot.Fill = '#D64545'; $title.Text = "Agent stopped · $elapsed"; $action.Text = 'No further desktop input this session. Restart the server to resume.'; $pause.IsEnabled = $false; $stop.Content = 'Close'; $stop.IsEnabled = $true }
     'paused'  {
       $dot.Fill = '#E8A33D'; $pause.Content = 'Resume'; $pause.IsEnabled = $true; $stop.IsEnabled = $true

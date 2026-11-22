@@ -16,13 +16,14 @@ This guide covers how to integrate `computer-use-mcp` into AI agent frameworks a
 **Profiles:** `COMPUTER_USE_PROFILE=core|desktop|ax|scripting|windows-admin|full|guide` (default `desktop` since 7.6: core plus the OCR and wait tools and `agent_pointer`; `full` lists everything; `guide` (8.0) observes and points, and acts on nothing)
 
 **Current surface (7.7.0):**
-- **Default list.** On macOS the default `desktop` profile lists 39 tools and 47,912 bytes on the wire (about 12k tokens);
-  `COMPUTER_USE_PROFILE=full` lists 80 tools and 87,037 bytes (112,727 before 7.6). 7.7.0 added `run_steps` and lists
+- **Default list.** On macOS the default `desktop` profile lists 40 tools and 49,224 bytes on the wire (about 12k tokens);
+  `COMPUTER_USE_PROFILE=full` lists 81 tools and 88,349 bytes (112,727 before 7.6). 7.7.0 added `run_steps` and lists
   the click aliases (`left_click`, `double_click` and the rest) only in `full`; they stay callable in every profile.
-  Tool counts by profile on macOS: core 34, desktop 39, scripting 42, windows-admin 49, ax 56, full 80
-  (Windows 32/35/38/47/52/78, Linux 32/35/38/39/52/70); the read-only `guide` profile lists 26 on macOS and 23 on Windows
+  Tool counts by profile on macOS: core 35, desktop 40, scripting 43, windows-admin 50, ax 57, full 81
+  (Windows 33/36/39/48/53/79, Linux 33/36/39/40/53/71); the read-only `guide` profile lists 27 on macOS and 24 on Windows
   and Linux. A test derives these from the catalog and checks this file, the
-  README and the computer-use skill. Byte budgets are under test (`desktop` 48,000, `full` 88,000).
+  README and the computer-use skill. Byte budgets are under test (`desktop` 50,000, `full` 90,000 since 8.0's
+  `ask_person`; 48,000 and 88,000 before).
 - **Only tools that exist here are listed.** The catalog gives each tool `platforms` and a `job` (`observe`, `act`,
   `semantic`, `script`, `admin`, `browser`, `spaces`, `meta`). `registry` and `notification` are Windows-only;
   `read_window_text`, `click_text`, `wait_for_text` and `wait_for_stable` are macOS-only; the Spaces tools are macOS and
@@ -62,6 +63,9 @@ This guide covers how to integrate `computer-use-mcp` into AI agent frameworks a
 - **Sign-in and 2FA are the person's (8.0).** Typing into a sign-in or verification screen returns `sign_in_required`
   and hands the desktop to the person until they press Resume; `hand_off` asks them for anything else only they should
   do. `COMPUTER_USE_AUTH_HANDOFF=off` lifts the check. See *Hand-off: the person's turn* below.
+- **Questions on the card (8.0).** `ask_person` puts a question on the status card (rows, fields, buttons, the shapes of
+  adk-surface `genui` cards) and returns the person's answer, so they need not switch to the chat app; `finish: true`
+  offers End session or Keep going when the work is done. See *Questions on the card* below.
 - **Guide mode (8.0).** `COMPUTER_USE_PROFILE=guide` and the `guide-me` prompt: the agent points with `agent_pointer`
   (`text` finds a label by OCR, `label` tells the person what to do on the status card) and explains, and the person
   does the task. See *Guide mode: show the person, do not act* below.
@@ -153,6 +157,46 @@ macOS); the condition must hold on two polls in a row, and a person's own pause 
 `COMPUTER_USE_AUTH_HANDOFF=off` (`authHandoff: false` for an embedding host) lifts the check, for an operator whose agent
 must sign in, such as a test account in a recorded tutorial. No tool argument lifts it.
 
+### Questions on the card, and ending the session (8.0)
+
+A question the agent would otherwise stop and ask in the conversation can go on the card, so the person answers
+where they are and the work goes on. `ask_person` takes the shapes of adk-surface `genui` cards (ADK-Rust 3's
+replacement for adk-ui): `question` (the title), `detail`, `rows` (label and value, as in `render_card`), `fields` (as in
+`render_form`: `text`, `longText`, `number`, `choice` with `options`, `checkbox`; up to six) and `actions` (up to four
+button labels; Yes and No by default, Send when there are fields). The card grows to show it in place of its recent
+lines; the person fills it in and presses a button; the call returns:
+
+```json
+{ "answered": true, "action": "send", "label": "Send", "values": { "name": "Ada", "radius": 12, "smooth": true }, "waitedMs": 8400 }
+```
+
+Values come back as their types (a checkbox as a boolean, a number as a number, a choice only if it was offered). It
+waits up to `timeout_ms` (default 300000, 5 s to 30 min). `answered: false` comes with a `reason` and a `hint`:
+`timeout` (the person may be away), `stopped` (they pressed Stop), `busy` (another question is still showing),
+`cancelled`, or `no_card` (Linux without `COMPUTER_USE_STATUS_CARD=true`, or the card turned off): ask in the
+conversation then. Two rules from genui hold: a field may not ask for a password, a code or a key (`asks_for_secret`;
+use `hand_off` so the person types it into the app), and a button may not read like the card's own controls or a
+decision ("Stop", "Approve", "Allow once": `looks_like_control`). The card is outside every capture, so the agent
+cannot see or press it: only the person answers.
+
+When the work is done, `ask_person {question, finish: true}` shows the end-of-work card with End session and Keep
+going. End session returns `{action: "end", finished: true}` and ends the session: every later mutating call returns
+`session_finished` (no emergency latch is tripped), held keys come up, apps `prepare_display` hid are shown again, a
+live watch stops and the display may sleep. The card turns green, says the work is done, and its button reads Close.
+Keep going returns `action: "continue"` and changes nothing.
+
+```typescript
+const answer = JSON.parse(text(await client.callTool('ask_person', {
+  question: 'Which material for the face?', rows: [{ label: 'Scene', value: 'face.blend' }],
+  fields: [{ name: 'material', type: 'choice', options: ['Skin', 'Clay', 'Matcap'] }],
+})))
+// ... finish the task with answer.values.material ...
+await client.callTool('ask_person', { question: 'The face is sculpted and saved. End the session?', finish: true })
+```
+
+On macOS the card takes the keyboard only while a text field is showing; on Windows a click in a field activates it;
+on Linux the card is a dock, and some window managers give a dock the keyboard only when the field is clicked.
+
 7.7 adds the rest of a person's control, on by default:
 
 - **The emergency chord** `ctrl+alt+escape` stops the agent on macOS and Windows (the card shows it).
@@ -233,7 +277,7 @@ constant time.
 
 | Variable | Effect |
 |---|---|
-| `COMPUTER_USE_PROFILE` | `core \| desktop \| ax \| scripting \| windows-admin \| full` (default `desktop` since 7.6; on macOS 39 tools against 80 for `full`). Bounds the maximum exposed tool surface. Profiles nest: core, then desktop, then ax, scripting or windows-admin, then full. |
+| `COMPUTER_USE_PROFILE` | `core \| desktop \| ax \| scripting \| windows-admin \| full` (default `desktop` since 7.6; on macOS 40 tools against 81 for `full`). Bounds the maximum exposed tool surface. Profiles nest: core, then desktop, then ax, scripting or windows-admin, then full. |
 | `COMPUTER_USE_ACTIVE_PROFILE` | Starting profile within that bound; may be narrowed at runtime but never widened past `COMPUTER_USE_PROFILE`. |
 | `COMPUTER_USE_NATIVE_PATH` | Override native `.node` resolution (else: the platform package npm installed, `@zavora-ai/computer-use-mcp-<platform>-<arch>`, then a checkout's build in the package root; since 7.7.0 the npm package carries no binary of its own). |
 | `COMPUTER_USE_ADVERTISE_APPROVAL_TOKEN=true` | v7.6: advertise `approval_token` on every mutating tool's schema again, as before 7.6 (off by default; the token is accepted in `_meta` either way). |
@@ -399,7 +443,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { createComputerUseServer } from '@zavora-ai/computer-use-mcp'
 import { connectInProcess } from '@zavora-ai/computer-use-mcp/client'
 
-// Start the MCP server in-process. The default profile is `desktop` (39 tools on macOS, about 12k tokens of
+// Start the MCP server in-process. The default profile is `desktop` (40 tools on macOS, about 12k tokens of
 // schemas); pass createComputerUseServer({ profile: 'full' }) for every tool.
 const server = createComputerUseServer()
 const mcpClient = await connectInProcess(server)
@@ -820,7 +864,7 @@ for (const batch of batches) await client.callTool('run_steps', batch)
 ### Guide mode: show the person, do not act (8.0)
 
 Some people want to learn the task, not have it done. `COMPUTER_USE_PROFILE=guide` lists the observation, OCR and wait
-tools and `agent_pointer`, and nothing that clicks, types or changes the machine (26 tools on macOS); its server
+tools and `agent_pointer`, and nothing that clicks, types or changes the machine (27 tools on macOS); its server
 instructions describe the loop. The `guide-me` prompt asks for the same with any profile.
 
 ```typescript
@@ -1047,7 +1091,7 @@ await client.callTool('scrape', { url: 'https://example.com' })
 Enable it with `runConsole: true` (or run `computer-use-mcp-console`). It adds eight
 tools (`run_start`, `run_plan`, `run_progress`, `run_say`, `run_spend`, `run_cancel`,
 `run_attachment`, `run_console`) and an MCP App at `ui://computer-use/run-console/v1`,
-on top of whatever profile is active (macOS `desktop` 39 to 47, `full` 80 to 88). A plan the agent declares and the frames it captures render live in a
+on top of whatever profile is active (macOS `desktop` 40 to 48, `full` 81 to 89). A plan the agent declares and the frames it captures render live in a
 browser, so a person follows the work instead of a tool log.
 
 ```typescript
@@ -1254,7 +1298,7 @@ usable controls.
 Since 7.6 a tool that does not exist on the running platform is neither listed nor
 callable (`registry` and `notification` only on Windows; the OCR and `wait_for_*` text
 and stability tools only on macOS; Spaces on macOS and Windows), so the tool count
-differs by platform: the default `desktop` profile lists 39 tools on macOS and 35 on
-Windows and Linux, and `full` lists 80, 78 and 70. Before 7.6 such a tool was listed
+differs by platform: the default `desktop` profile lists 40 tools on macOS and 36 on
+Windows and Linux, and `full` lists 81, 79 and 71. Before 7.6 such a tool was listed
 and answered `platform_unsupported`; `get_app_dictionary` and `list_menu_bar` (macOS-only in practice) are still listed on
 Windows and Linux and still answer it.

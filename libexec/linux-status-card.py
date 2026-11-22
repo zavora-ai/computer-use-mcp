@@ -15,7 +15,8 @@
 # run with GDK_BACKEND=x11 so one code path covers X11 and GNOME Wayland (XWayland).
 #
 # Protocol: argv[1] is a directory holding state.json (written by the server) and control.txt (written here:
-# running | paused | stopped).
+# running | paused | stopped). 8.0: state.json may carry a question; the person's reply goes to answer.json
+# ({id, action, values}) and the card goes back to its lines once the server takes it.
 import ctypes
 import ctypes.util
 import json
@@ -39,6 +40,7 @@ directory = sys.argv[1]
 state_path = os.path.join(directory, 'state.json')
 control_path = os.path.join(directory, 'control.txt')
 geometry_path = os.path.join(directory, 'card.json')
+answer_path = os.path.join(directory, 'answer.json')
 
 
 def read_control():
@@ -167,6 +169,7 @@ window#card { background-color: transparent; }
 .dot.orange { background-color: #ff9f0a; }
 .dot.red { background-color: #ff453a; }
 .dot.purple { background-color: #bf5af2; }
+.dot.green { background-color: #30d158; }
 #card button { min-height: 22px; padding: 0 8px; border-radius: 6px; font-size: 11px; box-shadow: none;
   background-image: none; text-shadow: none; }
 """
@@ -199,6 +202,17 @@ def screen_extent():
     return max(r.x + r.width for r in rects), max(r.y + r.height for r in rects)
 
 
+def wrapped(size, weight=Pango.Weight.NORMAL, css=None, text=''):
+    """A label that wraps to the card's width, for a question's title, detail and rows."""
+    widget = label(size, weight, css)
+    widget.set_ellipsize(Pango.EllipsizeMode.NONE)
+    widget.set_line_wrap(True)
+    widget.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+    widget.set_size_request(WIDTH - 36, -1)
+    widget.set_text(text)
+    return widget
+
+
 def label(size, weight=Pango.Weight.NORMAL, css=None):
     widget = Gtk.Label(xalign=0)
     widget.set_ellipsize(Pango.EllipsizeMode.END)
@@ -218,6 +232,9 @@ class Card:
         self.frame = None
         self.control = 'running'
         self.dot_color = 'blue'
+        self.height = HEIGHT
+        self.question_id = None
+        self.field_widgets = []
 
         provider = Gtk.CssProvider()
         provider.load_from_data(CSS_DARK if self.dark else CSS_LIGHT)
@@ -251,6 +268,7 @@ class Card:
             surface.get_style_context().add_class('square')  # no compositor: corners would be black
         fixed = Gtk.Fixed()
         surface.pack_start(fixed, True, True, 0)
+        self.fixed = fixed
         self.dot = Gtk.Box()
         self.dot.set_size_request(10, 10)
         for name in ('dot', 'blue'):
@@ -268,6 +286,11 @@ class Card:
             line.set_size_request(WIDTH - 36, 16)
             fixed.put(line, 18, 62 + index * 16)
             self.recent.append(line)
+        # 8.0: a question takes the place of the recent lines, and the card grows to fit it.
+        self.question_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.question_box.set_size_request(WIDTH - 36, -1)
+        self.question_box.set_no_show_all(True)
+        fixed.put(self.question_box, 18, 62)
         self.pause_button = Gtk.Button(label='Pause')
         self.pause_button.set_can_focus(False)
         self.pause_button.set_size_request(72, 24)
@@ -340,10 +363,10 @@ class Card:
         def button(widget, x, width):
             allocation = widget.get_allocation()
             if gdk_window is None or allocation.width <= 1:
-                return rect(origin_x + x, origin_y + HEIGHT - 34, width, 24)
+                return rect(origin_x + x, origin_y + self.height - 34, width, 24)
             return rect(origin_x + allocation.x, origin_y + allocation.y, allocation.width, allocation.height)
 
-        payload = {'frame': rect(origin_x, origin_y, WIDTH, HEIGHT),
+        payload = {'frame': rect(origin_x, origin_y, WIDTH, self.height),
                    'buttons': {'pause': button(self.pause_button, WIDTH - 156, 72),
                                'stop': button(self.stop_button, WIDTH - 78, 64)},
                    'pid': os.getpid(), 'scale': scale, 'composited': self.composited}
@@ -358,6 +381,121 @@ class Card:
             except OSError:
                 pass
         return True
+
+    # ── Questions (8.0) ──────────────────────────────────────────────────────
+
+    def set_height(self, height):
+        self.height = height
+        self.window.set_size_request(WIDTH, height)
+        self.window.resize(WIDTH, height)
+        self.fixed.move(self.pause_button, WIDTH - 156, height - 34)
+        self.fixed.move(self.stop_button, WIDTH - 78, height - 34)
+        self.published = None
+        self.publish_geometry()
+
+    def show_question(self, question):
+        """Draw the question (genui-shaped: title, rows, fields, buttons) in place of the recent lines, once per id."""
+        question_id = question.get('id') if question else None
+        if question_id == self.question_id:
+            return
+        self.question_id = question_id
+        for child in self.question_box.get_children():
+            self.question_box.remove(child)
+            child.destroy()
+        self.field_widgets = []
+        if not question:
+            self.question_box.hide()
+            for line in self.recent:
+                line.show()
+            self.window.set_accept_focus(False)
+            self.set_height(HEIGHT)
+            return
+        for line in self.recent:
+            line.hide()
+        box = self.question_box
+        box.pack_start(wrapped(11, css='recent', text='The agent is done' if question.get('finish') else 'The agent asks'), False, False, 0)
+        box.pack_start(wrapped(13, Pango.Weight.SEMIBOLD, text=str(question.get('title') or '')), False, False, 0)
+        if question.get('detail'):
+            box.pack_start(wrapped(12, css='action', text=str(question['detail'])), False, False, 0)
+        for row in question.get('rows') or []:
+            box.pack_start(wrapped(11, text='%s: %s' % (row.get('label', ''), row.get('value', ''))), False, False, 0)
+        first_entry = None
+        for field in question.get('fields') or []:
+            kind = field.get('type') or 'text'
+            if kind == 'checkbox':
+                widget = Gtk.CheckButton(label=str(field.get('label') or field.get('name')))
+                widget.set_active(field.get('value') in (True, 'true', 'True', 1, '1'))
+            else:
+                box.pack_start(wrapped(11, css='action', text=str(field.get('label') or field.get('name'))), False, False, 0)
+                if kind == 'choice':
+                    widget = Gtk.ComboBoxText()
+                    options = [str(option) for option in field.get('options') or []]
+                    for option in options:
+                        widget.append_text(option)
+                    widget.set_active(options.index(str(field['value'])) if str(field.get('value')) in options else 0)
+                elif kind == 'longText':
+                    view = Gtk.TextView()
+                    view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+                    view.get_buffer().set_text(str(field.get('value') or ''))
+                    widget = Gtk.ScrolledWindow()
+                    widget.set_size_request(WIDTH - 36, 48)
+                    widget.add(view)
+                    widget.text_view = view
+                    first_entry = first_entry or view
+                else:
+                    widget = Gtk.Entry()
+                    widget.set_text(str(field.get('value') or ''))
+                    widget.set_activates_default(True)
+                    first_entry = first_entry or widget
+            box.pack_start(widget, False, False, 0)
+            self.field_widgets.append((field, widget))
+        buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        buttons.set_halign(Gtk.Align.END)
+        buttons.set_margin_top(6)
+        for index, choice in enumerate(question.get('actions') or []):
+            button = Gtk.Button(label=str(choice.get('label', '')))
+            button.set_size_request(70, 24)
+            button.connect('clicked', self.answer, str(choice.get('id', '')))
+            buttons.pack_start(button, False, False, 0)
+            if index == 0:
+                button.set_can_default(True)
+                self.window.set_default(button)
+        box.pack_start(buttons, False, False, 0)
+        box.show_all()
+        box.show()
+        natural = box.get_preferred_height_for_width(WIDTH - 36)[1]
+        self.set_height(62 + natural + 44)
+        # A dock never takes focus; it may while a text field waits for the person (some window managers still refuse a
+        # dock the keyboard, and then a click into the field gives it).
+        self.window.set_accept_focus(first_entry is not None)
+        if first_entry is not None:
+            GLib.idle_add(lambda: (first_entry.grab_focus(), False)[1])
+
+    def answer(self, _button, action):
+        values = {}
+        for field, widget in self.field_widgets:
+            name = str(field.get('name'))
+            if isinstance(widget, Gtk.CheckButton):
+                values[name] = widget.get_active()
+            elif isinstance(widget, Gtk.ComboBoxText):
+                values[name] = widget.get_active_text()
+            elif isinstance(widget, Gtk.ScrolledWindow):
+                buffer = widget.text_view.get_buffer()
+                values[name] = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), False)
+            else:
+                values[name] = widget.get_text()
+        temporary = '%s.%d.tmp' % (answer_path, os.getpid())
+        try:
+            with open(temporary, 'w', encoding='utf-8') as handle:
+                json.dump({'id': self.question_id, 'action': action, 'values': values}, handle)
+            os.chmod(temporary, 0o600)
+            os.replace(temporary, answer_path)
+        except OSError:
+            return
+        for child in self.question_box.get_children():
+            if isinstance(child, Gtk.Box):
+                for button in child.get_children():
+                    button.set_sensitive(False)
 
     # ── Control ──────────────────────────────────────────────────────────────
 
@@ -400,7 +538,13 @@ class Card:
         elapsed = elapsed_text(frame['startedAt']) if frame.get('startedAt') else '0:00'
         current = describe(frame['action']) if frame.get('action') else None
         keys = chord_label(frame.get('chord'))
-        if effective == 'stopped':
+        self.show_question(frame.get('question'))
+        if effective == 'stopped' and frame.get('reason') == 'finished':
+            color, title = 'green', 'Agent finished · %s' % elapsed
+            action = 'The work is done and the session has ended. Close this card.'
+            self.pause_button.set_sensitive(False)
+            self.stop_button.set_label('Close')
+        elif effective == 'stopped':
             color, title = 'red', 'Agent stopped · %s' % elapsed
             action = 'No further desktop input this session. Restart the server to resume.'
             self.pause_button.set_sensitive(False)

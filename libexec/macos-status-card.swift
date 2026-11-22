@@ -33,6 +33,37 @@ struct CardFrame: Decodable {
     let watching: CardWatching?
     /// 8.0: the agent handed the desktop to the person (a sign-in, a 2FA code).
     let handoff: CardHandoff?
+    /// 8.0: a question for the person (genui-shaped: title, rows, fields, buttons); the answer goes to answer.json.
+    let question: CardQuestion?
+}
+
+struct CardRow: Decodable { let label: String; let value: String }
+struct CardChoice: Decodable { let id: String; let label: String }
+enum CardValue: Decodable {
+    case text(String), number(Double), flag(Bool)
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let b = try? c.decode(Bool.self) { self = .flag(b) }
+        else if let n = try? c.decode(Double.self) { self = .number(n) }
+        else { self = .text((try? c.decode(String.self)) ?? "") }
+    }
+    var string: String {
+        switch self {
+        case .text(let s): return s
+        case .number(let n): return n == n.rounded() ? String(Int(n)) : String(n)
+        case .flag(let b): return b ? "true" : "false"
+        }
+    }
+}
+struct CardField: Decodable { let name: String; let label: String; let type: String; let options: [String]?; let value: CardValue? }
+struct CardQuestion: Decodable {
+    let id: String
+    let title: String
+    let detail: String?
+    let rows: [CardRow]?
+    let fields: [CardField]?
+    let actions: [CardChoice]
+    let finish: Bool?
 }
 
 struct CardHandoff: Decodable {
@@ -108,7 +139,9 @@ final class FirstClickButton: NSButton {
 }
 
 final class CardPanel: NSPanel {
-    override var canBecomeKey: Bool { false }
+    /// 8.0: key only while a question has a field to type in; a non-activating panel takes keys without activating an app.
+    var allowsKey = false
+    override var canBecomeKey: Bool { allowsKey }
     override var canBecomeMain: Bool { false }
 }
 
@@ -147,6 +180,7 @@ final class Card {
         effect.wantsLayer = true
         effect.layer?.cornerRadius = 14
         effect.layer?.masksToBounds = true
+        effect.autoresizingMask = [.width, .height]
         panel.contentView = effect
 
         dot.wantsLayer = true
@@ -283,11 +317,144 @@ final class Card {
         render(frame: lastFrame)
     }
 
+    // ── 8.0: a question for the person ─────────────────────────────────────────────────────────────
+
+    let questionWidth: CGFloat = 304
+    var questionId: String?
+    var questionViews: [NSView] = []
+    var fieldControls: [(CardField, NSView)] = []
+
+    func wrapped(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> (NSTextField, CGFloat) {
+        let field = NSTextField(wrappingLabelWithString: text)
+        field.font = .systemFont(ofSize: size, weight: weight)
+        field.textColor = color
+        field.preferredMaxLayoutWidth = questionWidth
+        return (field, ceil(field.sizeThatFits(NSSize(width: questionWidth, height: 2000)).height))
+    }
+
+    /// Show the question (or take it down): the card grows downward from its top edge, the recent lines give way to it.
+    func showQuestion(_ question: CardQuestion?) {
+        guard question?.id != questionId else { return }
+        questionViews.forEach { $0.removeFromSuperview() }
+        questionViews = []
+        fieldControls = []
+        questionId = question?.id
+        guard let question = question, let content = panel.contentView else {
+            panel.allowsKey = false
+            recentLines.forEach { $0.isHidden = false }
+            resize(to: 150)
+            return
+        }
+        recentLines.forEach { $0.isHidden = true }
+        var items: [(NSView, CGFloat)] = []
+        items.append(wrapped(question.finish == true ? "The agent is done" : "The agent asks", size: 11, color: .secondaryLabelColor))
+        items.append(wrapped(question.title, size: 13, weight: .semibold))
+        if let detail = question.detail { items.append(wrapped(detail, size: 12, color: .secondaryLabelColor)) }
+        for row in question.rows ?? [] { items.append(wrapped("\(row.label): \(row.value)", size: 11)) }
+        for field in question.fields ?? [] {
+            switch field.type {
+            case "checkbox":
+                let box = NSButton(checkboxWithTitle: field.label, target: nil, action: nil)
+                box.state = field.value?.string == "true" ? .on : .off
+                items.append((box, 22)); fieldControls.append((field, box))
+            case "choice":
+                items.append(wrapped(field.label, size: 11, color: .secondaryLabelColor))
+                let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+                popup.addItems(withTitles: field.options ?? [])
+                if let value = field.value?.string { popup.selectItem(withTitle: value) }
+                items.append((popup, 26)); fieldControls.append((field, popup))
+            default:
+                items.append(wrapped(field.label, size: 11, color: .secondaryLabelColor))
+                let input = NSTextField(string: field.value?.string ?? "")
+                input.isEditable = true
+                input.isBezeled = true
+                input.bezelStyle = .roundedBezel
+                input.usesSingleLineMode = field.type != "longText"
+                input.cell?.wraps = field.type == "longText"
+                input.cell?.isScrollable = field.type != "longText"
+                items.append((input, field.type == "longText" ? 48 : 24)); fieldControls.append((field, input))
+            }
+        }
+        let gaps = CGFloat(items.count) * 4
+        let total = 66 + items.reduce(0) { $0 + $1.1 } + gaps + 34 + 44
+        resize(to: total)
+        var y = total - 66
+        for (view, height) in items {
+            y -= height
+            view.frame = NSRect(x: 18, y: y, width: questionWidth, height: height)
+            content.addSubview(view)
+            questionViews.append(view)
+            y -= 4
+        }
+        // the buttons, right-aligned; the first is the default (Return)
+        y -= 30
+        var x = 18 + questionWidth
+        for (index, choice) in question.actions.enumerated() {
+            let button = FirstClickButton(title: choice.label, target: self, action: #selector(answer(_:)))
+            button.bezelStyle = .rounded
+            button.font = .systemFont(ofSize: 12)
+            let width = max(72, ceil(button.intrinsicContentSize.width) + 12)
+            x -= width
+            button.frame = NSRect(x: x, y: y, width: width, height: 26)
+            x -= 8
+            button.identifier = NSUserInterfaceItemIdentifier(choice.id)
+            if index == 0 { button.keyEquivalent = "\r" }
+            content.addSubview(button)
+            questionViews.append(button)
+        }
+        panel.allowsKey = fieldControls.contains { $0.1 is NSTextField }
+        if panel.allowsKey, let first = fieldControls.first(where: { $0.1 is NSTextField })?.1 {
+            panel.makeKey()
+            panel.makeFirstResponder(first)
+        }
+    }
+
+    /// The person answered: the button's id and every field's value, written whole so the server never reads half.
+    @objc func answer(_ sender: NSButton) {
+        guard let id = questionId, let choice = sender.identifier?.rawValue else { return }
+        var values: [String: Any] = [:]
+        for (field, view) in fieldControls {
+            if let input = view as? NSTextField { values[field.name] = input.stringValue }
+            else if let popup = view as? NSPopUpButton { values[field.name] = popup.titleOfSelectedItem ?? "" }
+            else if let box = view as? NSButton { values[field.name] = box.state == .on }
+        }
+        let payload: [String: Any] = ["id": id, "action": choice, "values": values]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        try? data.write(to: directory.appendingPathComponent("answer.json"), options: .atomic)
+        questionViews.compactMap { $0 as? NSButton }.forEach { $0.isEnabled = false }
+        panel.makeFirstResponder(nil)
+        panel.allowsKey = false
+    }
+
+    /// Change the card's height keeping its top edge, and lay the header out again.
+    func resize(to height: CGFloat) {
+        var frame = panel.frame
+        guard abs(frame.height - height) > 0.5 else { return }
+        let top = frame.maxY
+        frame.size.height = height
+        frame.origin.y = top - height
+        panel.setFrame(frame, display: true)
+        dot.frame.origin.y = height - 30
+        title.frame.origin.y = height - 36
+        action.frame.origin.y = height - 58
+        for (index, line) in recentLines.enumerated() { line.frame.origin.y = height - 78 - CGFloat(index) * 16 }
+        publishGeometry()
+    }
+
     func render(frame: CardFrame?) {
+        showQuestion(frame?.question)
         let state = frame?.state ?? "running"
         let effective = control == "stopped" ? "stopped" : (control == "paused" ? "paused" : state)
         let elapsed = frame.map { elapsedText(since: $0.startedAt) } ?? "0:00"
         switch effective {
+        case "stopped" where frame?.reason == "finished":
+            // 8.0: the person ended the session from the end-of-work card.
+            dot.layer?.backgroundColor = NSColor.systemGreen.cgColor
+            title.stringValue = "Agent finished · \(elapsed)"
+            action.stringValue = "The work is done and the session has ended. Close this card."
+            pauseButton.isEnabled = false
+            stopButton.title = "Close"
+            stopButton.isEnabled = true
         case "stopped":
             dot.layer?.backgroundColor = NSColor.systemRed.cgColor
             title.stringValue = "Agent stopped · \(elapsed)"

@@ -4,7 +4,7 @@
 
 The next release is 8.0.0; it also carries the unreleased 7.8.1 changes below. Record and replay, and guide mode: the two items of [the 2026-10-25 gaps review](docs/reviews/2026-10-25-computer-use-gaps.md)
 (P2-11, P2-15) that following a Blender tutorial showed matter most, and a hand-off to the person at sign-in and
-verification screens. Desktop lists 39 tools on macOS (47,912 bytes) and full 80 (87,037).
+verification screens. Desktop lists 40 tools on macOS (49,224 bytes) and full 81 (88,349).
 
 Checked live in Blender 5.3.0 on macOS 26.2, reading the result back from Blender: seven recorded actions (X-ray on and
 off, a sculpt stroke and its undo, opening and closing the View menu) exported with an `expect` each and replayed with
@@ -29,7 +29,7 @@ paused input (`handed_off`) and put its message on the card until `done`.
 - **`frame` on `run_steps`.** Steps recorded in a window's frame move with the window, and a window of another size
   refuses the batch with `frame_changed` before anything runs.
 - **Guide mode.** `COMPUTER_USE_PROFILE=guide` lists the observation, OCR and wait tools and `agent_pointer`, and
-  nothing that clicks, types or changes the machine (26 tools on macOS, 23 on Windows and Linux), with instructions for
+  nothing that clicks, types or changes the machine (27 tools on macOS, 24 on Windows and Linux), with instructions for
   pointing and explaining. The `guide-me` prompt asks the same of any profile. `agent_pointer {text}` points at a label
   read by OCR (macOS), and `label` shows on the status card as "Look here: ...".
 - **Sign-in and verification screens are handed to the person, by default.** Before `type`, `set_value`, `fill_form`,
@@ -48,6 +48,18 @@ paused input (`handed_off`) and put its message on the card until `done`.
   page text) that is no wall; `hand_off {done_when: "window_gone" | "text_gone", text, target_app}` ends when that
   window closes or that text leaves it (text: OCR, macOS). The condition must hold on two polls in a row, and a person's
   own pause is never ended by it. Before, only Resume or `hand_off {action: "done"}` ended one.
+- **`ask_person`: questions on the status card, answered there.** The agent asks the person without them switching to
+  the chat app: a question, an optional detail, label and value rows, up to six fields (`text`, `longText`, `number`,
+  `choice`, `checkbox`) and up to four buttons, the shapes of adk-surface `genui` cards (ADK-Rust 3; it replaced
+  adk-ui). The card grows to show it in place of its recent lines, the person answers on it (`answer.json`), and the
+  call returns the button and the values read as their types. It waits up to `timeout_ms` (default 5 minutes) and gives
+  up on a timeout, on Stop, or when another question is still showing; with no card (Linux without
+  `COMPUTER_USE_STATUS_CARD=true`) it says to ask in the conversation. As in genui, a card may not ask for a password, a
+  code or a key (`asks_for_secret`: that is `hand_off`'s), and a button may not read like the card's own controls or a
+  decision (`looks_like_control`). `finish: true` is the end-of-work card, End session or Keep going: End session stops
+  the session by name (`session_finished`, without the emergency latch), lets held keys up, unhides what
+  `prepare_display` hid, stops a watch and releases the display; the card turns green and says the work is done. In
+  every profile, `guide` included. On macOS the card takes the keyboard only while a text field is showing.
 - **`mouse_move` travels a path with no button held.** `path` (2 to 64 points) at about 1 px per ms or over
   `duration_ms`, with `modifiers` and `hold_keys` down for the whole path: a hover with Shift held, a brush cursor
   drawn across a mesh. `coordinate` with `duration_ms` travels there from where the pointer is. A stopped path lets its

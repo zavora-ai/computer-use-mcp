@@ -176,6 +176,19 @@ export function defineV7Tools(registry: Pick<ToolRegistry, 'define' | 'getMeta'>
     capture: z.enum(['none', 'window', 'screen']).optional().describe('One capture after the last step (default none).'),
     region: intArray(4).optional().describe('With capture window: [x1, y1, x2, y2] in window points.'),
   }, CG_MUT)
+  tool('ask_person', 'Ask the person on the status card and wait for the answer, so they need not switch apps: buttons, or fields with Send. No passwords (use hand_off). finish: true asks to end the session (End session / Keep going).', {
+    question: z.string(),
+    detail: z.string().optional(),
+    rows: z.array(z.object({ label: z.string(), value: z.string() })).optional(),
+    fields: z.array(z.object({
+      name: z.string(), label: z.string().optional(),
+      type: z.enum(['text', 'longText', 'number', 'choice', 'checkbox']).optional(),
+      options: z.array(z.string()).optional(), value: z.string().optional(),
+    })).optional(),
+    actions: z.array(z.string()).optional().describe('Button labels (default Yes, No; Send with fields).'),
+    finish: z.boolean().optional(),
+    timeout_ms: z.number().optional(),
+  }, NONE_READ)
   tool('hand_off', 'The person\'s turn, for what only they should do (sign in, 2FA, CAPTCHA, payment): input pauses and the status card asks them until Resume or done_when holds. done: they said it is finished.', {
     message: z.string().optional().describe('What they should do.'),
     action: z.enum(['request', 'done']).optional(),

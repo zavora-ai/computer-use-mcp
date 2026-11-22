@@ -538,6 +538,13 @@ requires_approval = false
 credential_bindings = []
 
 [[tools]]
+name = "ask_person"
+description = "Ask the person a question on the desktop status card (buttons or a short form) and return the answer; finish offers to end the session"
+risk_class = "read_only"
+requires_approval = false
+credential_bindings = []
+
+[[tools]]
 name = "hand_off"
 description = "Pause input and ask the person, on the status card, to do what only they should do (sign in, a 2FA code, a CAPTCHA, a payment)"
 risk_class = "read_only"

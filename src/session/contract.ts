@@ -147,6 +147,16 @@ export const REFUSALS: Readonly<Record<string, RefusalAdvice>> = {
     hint: 'The person stopped the agent. Nothing that changes the desktop runs again in this session: report what you have and finish.',
     next: () => controlStatus,
   },
+  session_finished: {
+    hint: 'The person ended the computer-use session from the end-of-work card. Nothing on the desktop runs again: report what you did and finish.',
+    next: () => controlStatus,
+  },
+  asks_for_secret: {
+    hint: 'A status-card question may not ask for a password, a code or a key. Use hand_off so the person types it into the app themselves.',
+  },
+  looks_like_control: {
+    hint: 'A status-card button may not read like the card\'s own controls or a decision. Name the answer itself ("Use the blue one", "Skip").',
+  },
   taken_over: {
     hint: 'The person took over the mouse or keyboard. Wait until control_status says running again, then look before acting.',
     next: () => controlStatus,
