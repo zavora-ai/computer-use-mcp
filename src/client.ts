@@ -68,6 +68,11 @@ export type OpenAIComputerAction = {
 export interface ToolCallOptions {
   signal?: AbortSignal
   timeoutMs?: number
+  /**
+   * 8.0: receive the tool's progress, and let each one restart the request timeout. Pass it to ask_person and
+   * hand_off (they report while they wait for the person), or an answer after the timeout is lost.
+   */
+  onProgress?: (progress: { progress: number; total?: number; message?: string }) => void
 }
 
 export interface ComputerUseClient {
@@ -192,6 +197,7 @@ function wrap(client: Client, closeFn: () => Promise<void>): ComputerUseClient {
     const raw = await client.callTool({ name, arguments: args }, {
       ...(options.signal ? { signal: options.signal } : {}),
       ...(options.timeoutMs !== undefined ? { timeout: options.timeoutMs } : {}),
+      ...(options.onProgress ? { onprogress: options.onProgress, resetTimeoutOnProgress: true } : {}),
     }) as ToolResult & { structuredContent?: Record<string, unknown> }
     return {
       content: raw.content,

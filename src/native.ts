@@ -263,9 +263,16 @@ export interface NativeModule {
   /** 7.8.1 (macOS): scroll with modifiers pressed as keys around it. */
   mouseScrollModified?(dy: number, dx: number, modifiers: string[]): void
   /**
-   * 7.8.1 (macOS): one event of a pen stroke, `phase` 0 press, 1 drag, 2 release, with pressure 0-1 (the
-   * tablet-point subtype). End a stroke with a release at 1.0: an app keeps the last pressure until the pen leaves
-   * proximity, which a synthetic event cannot signal.
+   * One event of a pen stroke, `phase` 0 press, 1 drag, 2 release, with pressure 0-1.
+   *
+   * 7.8.1 (macOS): mouse events with the tablet-point subtype. End a stroke with a release at 1.0: an app keeps the
+   * last pressure until the pen leaves proximity, which a synthetic event cannot signal.
+   *
+   * 8.0 (Windows, Linux; written, not yet run there): a pen device of the server's own, a synthetic pen
+   * (InjectSyntheticPointerInput, Windows 10 1809) or a uinput tablet. `button` must be `left` (the tip). Modifiers
+   * go down as keys at the press and come up at the release. The release lifts the pen where it is and takes it out
+   * of range; its point and pressure are not used. Throws `pen_unavailable: …` when the device cannot be made
+   * (no access to /dev/uinput, an older Windows) and `pen_misplaced: …` when an X11 pointer does not follow the pen.
    */
   mousePenEvent?(x: number, y: number, button: string, modifiers: string[], phase: number, pressure: number): void
   cursorPosition(): { x: number; y: number }

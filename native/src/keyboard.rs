@@ -1408,6 +1408,13 @@ pub(crate) fn release_agent_held_keys() {
 #[cfg(target_os = "windows")]
 pub(crate) use win::send_inputs;
 
+/// 8.0: the modifiers of a pen stroke go down at its press and come up at its release (pen.rs). They are recorded as
+/// held keys, so the emergency latch releases them.
+#[cfg(target_os = "windows")]
+pub(crate) use win::{key_down, key_up};
+#[cfg(target_os = "linux")]
+pub(crate) use linux::{key_down, key_up};
+
 /// 7.8.1 (macOS): modifier keys pressed as keys around a pointer gesture (see `ModifierKeys`).
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{held_modifier_flags, hold_modifier_keys, release_modifier_keys, with_modifier_keys};

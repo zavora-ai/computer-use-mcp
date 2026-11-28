@@ -1,3 +1,5 @@
+import { describeChange } from './measure-handlers.js'
+import { expandStrokes, type Stroke } from './stroke-shapes.js'
 import { execFileSync as defaultExecFileSync } from 'node:child_process'
 import type { AXBounds, NativeModule } from '../native.js'
 import { offThread } from './native-async.js'
@@ -20,7 +22,7 @@ type ExecFile = typeof defaultExecFileSync
 const INPUT_TOOLS = new Set([
   'click', 'set_target', 'get_target',
   'left_click', 'right_click', 'middle_click', 'double_click', 'triple_click',
-  'mouse_move', 'left_click_drag', 'mouse_drag', 'left_mouse_down', 'left_mouse_up',
+  'mouse_move', 'left_click_drag', 'mouse_drag', 'mouse_strokes', 'left_mouse_down', 'left_mouse_up',
   'cursor_position', 'scroll', 'type', 'key', 'hold_key',
   'read_clipboard', 'write_clipboard', 'multi_select', 'multi_edit',
 ])
@@ -64,6 +66,9 @@ const ONE_CHARACTER_PER_KEY_APPS = new Set(['org.blenderfoundation.blender'])
 
 /** 7.8.1: the modifiers a click, drag or scroll may hold. */
 const POINTER_MODIFIERS = new Set(['shift', 'ctrl', 'alt', 'cmd'])
+
+/** 8.0: platforms whose native addon has a pen (`mousePenEvent`): macOS since 7.8.1, Windows and Linux since 8.0. */
+const PEN_PLATFORMS: ReadonlySet<NodeJS.Platform> = new Set<NodeJS.Platform>(['darwin', 'win32', 'linux'])
 
 /**
  * 7.8.1: a pen's pressure along a stroke. `values` are spread evenly over the stroke, so one value is constant, two
@@ -538,13 +543,36 @@ export class InputHandler {
    */
   async #verified(args: Record<string, unknown>, act: () => Promise<ToolResult>): Promise<ToolResult> {
     const before = await this.#targetHash(args)
+    const watch = await this.#changeWatch(args)
     const result = await act()
     if (result.isError) return result
     await this.#sleep(250)
     const after = await this.#targetHash(args)
     const effect: Effect = !before || !after ? 'unverified' : before === after ? 'no_visible_change' : 'changed'
-    return { ...result, contract: { ...result.contract, effect } }
+    // 8.0: where it changed and by how much, so a stroke that landed can be told from one that moved the wrong place.
+    const change = effect === 'changed' && watch ? await watch() : undefined
+    return { ...result, contract: { ...result.contract, effect, ...(change ? { change } : {}) } }
   }
+
+  /** 8.0: note the target window now; the returned function says what changed since (boxes in window points). */
+  async #changeWatch(args: Record<string, unknown>): Promise<(() => Promise<Record<string, unknown> | undefined>) | undefined> {
+    const helper = this.#helper
+    let windowId: number | undefined
+    try { windowId = this.#targets.resolve(args).windowId } catch { windowId = undefined }
+    if (windowId === undefined || !helper?.supportsCapture()) return undefined
+    const key = `verify:${windowId}:${++this.#watchSeq}`
+    try { await helper.capture({ windowId, diff: key, diffOnly: true }) } catch { return undefined }
+    return async () => {
+      try {
+        const captured = await helper.capture({ windowId: windowId, diff: key, diffOnly: true, diffHold: true })
+        const bounds = this.#native.getWindow(windowId)?.bounds
+        if (!captured.diff || !bounds) return undefined
+        const described = describeChange(captured.diff, { x: 0, y: 0, width: bounds.width, height: bounds.height })
+        return described.changed === true ? described : undefined
+      } catch { return undefined }
+    }
+  }
+  #watchSeq = 0
 
   async #targetHash(args: Record<string, unknown>): Promise<string | undefined> {
     let windowId: number | undefined
@@ -914,6 +942,62 @@ export class InputHandler {
       return { ...ok('Written'), contract: { effect: readBack === text ? 'verified' : 'unverified' } }
     }
 
+    if (tool === 'mouse_strokes') {
+      // 8.0 (opt-in group `strokes`): many strokes in one call. Everything is checked before anything moves, the target
+      // is focused once, and a pause, a stop or the person taking over ends the batch between or inside strokes with
+      // the button and every held key released; the reply says how many strokes ran.
+      const resolved = target()
+      const { strokes, problems } = expandStrokes(args.strokes, {
+        ...(args.spacing !== undefined ? { spacing: args.spacing } : {}), ...(args.button !== undefined ? { button: args.button } : {}),
+        ...(args.modifiers !== undefined ? { modifiers: args.modifiers } : {}), ...(args.hold_keys !== undefined ? { hold_keys: args.hold_keys } : {}),
+        ...(args.pressure !== undefined ? { pressure: args.pressure } : {}),
+      })
+      if (problems.length) throw new StructuredToolError('invalid strokes', { error: 'invalid_arguments', tool, issues: problems.slice(0, 12) })
+      if (!this.#native.mousePress || !this.#native.mouseDragTo || !this.#native.mouseRelease) this.#missingNative('mousePress/mouseDragTo/mouseRelease', 'mouse_strokes')
+      if (strokes.some(stroke => stroke.pressure) && !this.#native.mousePenEvent) {
+        throw new StructuredToolError('pen pressure is unavailable here', {
+          error: 'pressure_unsupported', platform: this.#platform,
+          remediation: ['Omit pressure for mouse strokes; pen pressure needs a native module that has it on this platform.'],
+        })
+      }
+      // On Windows and Linux a pen stroke is drawn with the pen's tip, as mouse_drag says.
+      if (this.#platform !== 'darwin' && strokes.some(stroke => stroke.pressure && stroke.button !== 'left')) {
+        throw new StructuredToolError('a pen stroke uses the pen\'s tip', {
+          error: 'pressure_unsupported', platform: this.#platform,
+          remediation: ['On Windows and Linux use button "left" with pressure, or omit pressure for a right- or middle-button stroke.'],
+        })
+      }
+      const held = strokes.map(stroke => this.#heldKeys({ hold_keys: stroke.holdKeys }))
+      for (const stroke of strokes) for (const [x, y] of [stroke.points[0], stroke.points[stroke.points.length - 1]]) this.#validateCoordinates(x, y)
+      await this.#clearCard(strokes.flatMap(stroke => [stroke.points[0], stroke.points[stroke.points.length - 1]]))
+      await focus(resolved)
+      const hoverMs = typeof args.hover_ms === 'number' ? Math.min(1000, Math.max(0, args.hover_ms)) : 60
+      const pointMs = typeof args.point_ms === 'number' ? Math.min(40, Math.max(2, args.point_ms)) : 8
+      const started = Date.now()
+      let ran = 0
+      let stopped: string | undefined
+      for (const [index, stroke] of strokes.entries()) {
+        if (signal?.aborted) { stopped = 'stopped before this stroke'; break }
+        try {
+          await this.#stroke(stroke, held[index], hoverMs, pointMs, signal)
+          ran++
+        } catch (error) {
+          if (!signal?.aborted) throw error
+          stopped = 'stopped inside this stroke'
+          break
+        }
+      }
+      if (resolved.bundleId) this.#targets.update(resolved, 'pointer')
+      const payload = { strokes: strokes.length, ran, points: strokes.slice(0, ran).reduce((sum, stroke) => sum + stroke.points.length, 0), ms: Date.now() - started }
+      if (stopped) {
+        throw new StructuredToolError('strokes stopped', {
+          error: 'strokes_stopped', tool, ...payload, stopped_at: ran, reason: stopped,
+          message: `${ran} of ${strokes.length} strokes ran; the batch was ${stopped} (a pause, a stop, the person taking over, or a cancel). The button and held keys are released.`,
+        })
+      }
+      return { content: [{ type: 'text', text: JSON.stringify(payload) }], structuredContent: payload, contract: { delivery: 'hid' } }
+    }
+
     if (tool === 'mouse_drag') {
       const resolved = target()
       const path = (Array.isArray(args.path) ? args.path : []) as [number, number][]
@@ -940,12 +1024,22 @@ export class InputHandler {
       }
       for (const [x, y] of path) this.#validateCoordinates(x, y)
       await this.#clearCard(path)
-      if (pressure && (this.#platform !== 'darwin' || !this.#native.mousePenEvent)) {
+      // 8.0: the pen is whatever the addon offers as mousePenEvent: tablet-point mouse events on macOS, a synthetic
+      // pen on Windows, a uinput tablet on Linux. An addon without it is older than this release, or a platform
+      // with no pen.
+      if (pressure && !this.#native.mousePenEvent) {
         throw new StructuredToolError('pen pressure is unavailable here', {
           error: 'pressure_unsupported', platform: this.#platform,
-          remediation: [this.#platform === 'darwin'
-            ? 'The native module predates pen pressure; rebuild it (npm run build:native) or reinstall the package.'
-            : 'Pen pressure is macOS only in this release; omit pressure for a mouse drag.'],
+          remediation: [PEN_PLATFORMS.has(this.#platform)
+            ? 'The native module predates pen pressure on this platform; rebuild it (npm run build:native) or reinstall the package. Omit pressure for a mouse drag.'
+            : 'This platform has no pen; omit pressure for a mouse drag.'],
+        })
+      }
+      // On Windows and Linux the stroke is drawn by a pen device, and a pen has a tip, not three buttons.
+      if (pressure && this.#platform !== 'darwin' && button !== 'left') {
+        throw new StructuredToolError(`a pen stroke uses the pen's tip, not the ${button} button`, {
+          error: 'pressure_unsupported', platform: this.#platform, button,
+          remediation: ['On Windows and Linux pressure belongs to the pen\'s tip: use button "left" with pressure, or omit pressure for a right- or middle-button drag.'],
         })
       }
       await focus(resolved)
@@ -987,7 +1081,9 @@ export class InputHandler {
           }
         } finally {
           // Never leave a button or modifier stuck down, even on abort. A pen ends at full pressure: the app keeps the
-          // last pressure it saw, and the plain mouse should behave as it did before the stroke.
+          // last pressure it saw, and the plain mouse should behave as it did before the stroke. That is macOS, whose
+          // pen cannot leave proximity; on Windows and Linux the release lifts the pen where it is and takes it out
+          // of range, and this pressure and point are not used.
           if (pen) pen(endX, endY, button, modifiers, 2, 1)
           else this.#native.mouseRelease!(endX, endY, button, modifiers)
         }
@@ -1222,6 +1318,32 @@ export class InputHandler {
         ? [Math.round(bounds.x + bounds.width / 2), Math.round(bounds.y + bounds.height / 2)]
         : undefined
     } catch { return undefined }
+  }
+
+  /** 8.0: one stroke of a mouse_strokes batch: hover at its start, press, travel its points, release. */
+  async #stroke(stroke: Stroke, holdKeys: readonly string[], hoverMs: number, pointMs: number, signal?: AbortSignal): Promise<void> {
+    const [startX, startY] = stroke.points[0]
+    const [endX, endY] = stroke.points[stroke.points.length - 1]
+    const pen = stroke.pressure ? this.#native.mousePenEvent!.bind(this.#native) : undefined
+    this.#native.mouseMove(startX, startY)
+    if (hoverMs > 0) await this.#sleep(hoverMs)
+    await this.#withHeldKeys(holdKeys, async () => {
+      if (pen) pen(startX, startY, stroke.button, stroke.modifiers, 0, stroke.pressure![0])
+      else this.#native.mousePress!(startX, startY, stroke.button, stroke.modifiers)
+      try {
+        for (let index = 1; index < stroke.points.length; index++) {
+          this.#checkAbort(signal, 'mouse_strokes aborted mid-stroke')
+          const [x, y] = stroke.points[index]
+          if (pen) pen(x, y, stroke.button, stroke.modifiers, 1, stroke.pressure![index])
+          else this.#native.mouseDragTo!(x, y, stroke.button, stroke.modifiers)
+          await this.#sleep(pointMs)
+        }
+      } finally {
+        // Never leave a button or a key down, even on abort. A pen ends at full pressure, as mouse_drag's does.
+        if (pen) pen(endX, endY, stroke.button, stroke.modifiers, 2, 1)
+        else this.#native.mouseRelease!(endX, endY, stroke.button, stroke.modifiers)
+      }
+    })
   }
 
   #checkAbort(signal: AbortSignal | undefined, message: string): void {

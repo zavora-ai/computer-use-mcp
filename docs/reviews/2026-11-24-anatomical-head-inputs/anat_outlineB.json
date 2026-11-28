@@ -1,0 +1,267 @@
+{
+ "sex": "men",
+ "verts": 39024,
+ "card": {
+  "rows": [
+   {
+    "name": "bigonialBreadth",
+    "mean": 120.4,
+    "sd": 10.4,
+    "value": 115.2,
+    "off": -5.2,
+    "z": -0.5
+   },
+   {
+    "name": "bitragionChinArc",
+    "mean": 331.2,
+    "sd": 15.5,
+    "value": 326.2,
+    "off": -5,
+    "z": -0.32
+   },
+   {
+    "name": "bitragionCoronalArc",
+    "mean": 350.7,
+    "sd": 13.9,
+    "value": 358.5,
+    "off": 7.8,
+    "z": 0.56
+   },
+   {
+    "name": "bitragionFrontalArc",
+    "mean": 304.1,
+    "sd": 13,
+    "value": 296.9,
+    "off": -7.2,
+    "z": -0.55
+   },
+   {
+    "name": "bitragionSubnasaleArc",
+    "mean": 294.8,
+    "sd": 13.2,
+    "value": 289.6,
+    "off": -5.2,
+    "z": -0.39
+   },
+   {
+    "name": "bizygomaticBreadth",
+    "mean": 143.5,
+    "sd": 6.9,
+    "value": 135.9,
+    "off": -7.6,
+    "z": -1.1
+   },
+   {
+    "name": "headBreadth",
+    "mean": 153,
+    "sd": 6,
+    "value": 153.5,
+    "off": 0.5,
+    "z": 0.08
+   },
+   {
+    "name": "headCircumference",
+    "mean": 575.7,
+    "sd": 17.1,
+    "value": 558.6,
+    "off": -17.1,
+    "z": -1
+   },
+   {
+    "name": "headLength",
+    "mean": 197.3,
+    "sd": 7.4,
+    "value": 197.2,
+    "off": -0.1,
+    "z": -0.01
+   },
+   {
+    "name": "mentonSellionLength",
+    "mean": 122.7,
+    "sd": 7,
+    "value": 127.5,
+    "off": 4.8,
+    "z": 0.69
+   },
+   {
+    "name": "minimumFrontalBreadth",
+    "mean": 105.5,
+    "sd": 5.7,
+    "value": 98.9,
+    "off": -6.6,
+    "z": -1.16
+   },
+   {
+    "name": "neckCircumference",
+    "mean": 406.7,
+    "sd": 32.6,
+    "value": 402.8,
+    "off": -3.9,
+    "z": -0.12
+   },
+   {
+    "name": "noseProtrusion",
+    "mean": 21.1,
+    "sd": 2.7,
+    "value": 19.8,
+    "off": -1.3,
+    "z": -0.48
+   },
+   {
+    "name": "subnasaleSellionLength",
+    "mean": 52,
+    "sd": 4.1,
+    "value": 52.7,
+    "off": 0.7,
+    "z": 0.17
+   }
+  ],
+  "measured": 14,
+  "missing": [],
+  "within_1_sd": 12,
+  "within_half_sd": 8,
+  "mean_abs_z": 0.51,
+  "worst": [
+   "minimumFrontalBreadth -1.16 SD",
+   "bizygomaticBreadth -1.1 SD",
+   "headCircumference -1 SD"
+  ],
+  "features_present": 8,
+  "features_missing": [
+   "sublabiale",
+   "pogonion"
+  ]
+ },
+ "distance": {
+  "all": {
+   "points": 1020356,
+   "mean_mm": 2.76,
+   "bias_mm": -1.44,
+   "p95_mm": 7.73,
+   "facing_deg": 15.9,
+   "facing_p95_deg": 57
+  },
+  "parts": {
+   "cranium": {
+    "points": 496758,
+    "mean_mm": 3.26,
+    "bias_mm": -1.8,
+    "p95_mm": 8.45,
+    "facing_deg": 18.2,
+    "facing_p95_deg": 102.9
+   },
+   "brow and forehead": {
+    "points": 39496,
+    "mean_mm": 2.85,
+    "bias_mm": -2.83,
+    "p95_mm": 4.95,
+    "facing_deg": 9.3,
+    "facing_p95_deg": 19
+   },
+   "chin and jaw": {
+    "points": 63211,
+    "mean_mm": 2.69,
+    "bias_mm": -2.28,
+    "p95_mm": 5.89,
+    "facing_deg": 16.7,
+    "facing_p95_deg": 40.5
+   },
+   "cheeks": {
+    "points": 39870,
+    "mean_mm": 2.66,
+    "bias_mm": -2.62,
+    "p95_mm": 5.37,
+    "facing_deg": 10.7,
+    "facing_p95_deg": 22.7
+   },
+   "eyes": {
+    "points": 21110,
+    "mean_mm": 2.53,
+    "bias_mm": -2,
+    "p95_mm": 7.08,
+    "facing_deg": 40.5,
+    "facing_p95_deg": 116
+   },
+   "neck": {
+    "points": 289957,
+    "mean_mm": 2.36,
+    "bias_mm": -0.62,
+    "p95_mm": 8.43,
+    "facing_deg": 9.4,
+    "facing_p95_deg": 24.3
+   },
+   "ears": {
+    "points": 35277,
+    "mean_mm": 1.32,
+    "bias_mm": 0.16,
+    "p95_mm": 3.45,
+    "facing_deg": 36.9,
+    "facing_p95_deg": 144.3
+   },
+   "nose": {
+    "points": 19895,
+    "mean_mm": 0.82,
+    "bias_mm": -0.42,
+    "p95_mm": 2.59,
+    "facing_deg": 12.6,
+    "facing_p95_deg": 27.1
+   },
+   "mouth": {
+    "points": 14782,
+    "mean_mm": 0.74,
+    "bias_mm": 0.67,
+    "p95_mm": 1.59,
+    "facing_deg": 11.6,
+    "facing_p95_deg": 25.3
+   }
+  }
+ },
+ "extra": {
+  "tragionToVertex": 127.2,
+  "mentonToVertex": 232.3
+ },
+ "profile": {
+  "glabella": [
+   0,
+   -96.9,
+   34.1
+  ],
+  "sellion": [
+   0,
+   -93.3,
+   22.1
+  ],
+  "pronasale": [
+   0,
+   -117,
+   -16.9
+  ],
+  "subnasale": [
+   0,
+   -102,
+   -29.9
+  ],
+  "labraleSuperius": [
+   0,
+   -102.2,
+   -38.9
+  ],
+  "stomion": [
+   0,
+   -88.6,
+   -75.9
+  ],
+  "labraleInferius": [
+   0,
+   -96.5,
+   -90.9
+  ],
+  "sublabiale": null,
+  "pogonion": null,
+  "menton": [
+   0,
+   -85.2,
+   -105.1
+  ]
+ }
+}

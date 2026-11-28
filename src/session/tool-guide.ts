@@ -142,6 +142,16 @@ const TOOL_GUIDE_TABLE: ToolGuidePattern[] = [
   ] as ToolGuidePattern[] : []),
   // ── Cross-platform entries ─────────────────────────────────────────────
   {
+    // 8.0: brush work. From the Blender sculpting runs: strokes landed once the feature was large on screen and each
+    // stroke's effect was measured instead of guessed.
+    pattern: /\b(sculpt|brush ?strokes?|paint(ing)?|draw(ing)? (a|the|with)|retouch|airbrush)\b/i,
+    approach: 'coordinate' as AutomationApproach,
+    toolSequence: ['screenshot', 'zoom', 'mouse_drag', 'screenshot'],
+    explanation:
+      'Brush work. First zoom the app\'s own view until the feature you will work on spans at least 100 pixels. Before real strokes make one test stroke on a spare area and measure how far it moved the surface (a brush card: movement per pixel of drag, at this size and strength), then size every stroke from that and aim at about 60% of the change you need, look, and correct. Use large brushes for the overall form and build small features from the view that faces them, with strokes as wide as the feature. Check the shaded surface from a three-quarter view at every stage: a matching outline is not a matching form. Prefer typed values (sizes, transforms) wherever the app takes them.',
+    fallbackSequence: ['read_window_text', 'click_text'],
+  },
+  {
     pattern: /\b(unreal|blender|game|viewport|godot|unity|slate|custom[- ]drawn|self[- ]drawn|ocr)\b/i,
     approach: 'coordinate' as AutomationApproach,
     toolSequence: ['list_windows', 'read_window_text', 'click_text'],

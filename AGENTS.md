@@ -16,8 +16,8 @@ This guide covers how to integrate `computer-use-mcp` into AI agent frameworks a
 **Profiles:** `COMPUTER_USE_PROFILE=core|desktop|ax|scripting|windows-admin|full|guide` (default `desktop` since 7.6: core plus the OCR and wait tools and `agent_pointer`; `full` lists everything; `guide` (8.0) observes and points, and acts on nothing)
 
 **Current surface (7.7.0):**
-- **Default list.** On macOS the default `desktop` profile lists 40 tools and 49,224 bytes on the wire (about 12k tokens);
-  `COMPUTER_USE_PROFILE=full` lists 81 tools and 88,349 bytes (112,727 before 7.6). 7.7.0 added `run_steps` and lists
+- **Default list.** On macOS the default `desktop` profile lists 40 tools and 49,489 bytes on the wire (about 12k tokens);
+  `COMPUTER_USE_PROFILE=full` lists 81 tools and 88,614 bytes (112,727 before 7.6). 7.7.0 added `run_steps` and lists
   the click aliases (`left_click`, `double_click` and the rest) only in `full`; they stay callable in every profile.
   Tool counts by profile on macOS: core 35, desktop 40, scripting 43, windows-admin 50, ax 57, full 81
   (Windows 33/36/39/48/53/79, Linux 33/36/39/40/53/71); the read-only `guide` profile lists 27 on macOS and 24 on Windows
@@ -35,8 +35,12 @@ This guide covers how to integrate `computer-use-mcp` into AI agent frameworks a
   `force`. Examples here use `click`.
 - **Modifiers, held keys and a pen (7.8.1).** `click` and `scroll` take `modifiers` (shift, ctrl, alt, cmd); `click` and
   `mouse_drag` take `hold_keys` (any keys held down for the gesture, such as Blender's C for a blade); `mouse_drag`
-  takes `key_presses` (`[{at, key}]`, a key pressed once the drag reaches waypoint `at`, button still down) and, on
-  macOS, `pressure` (a pen: a number, or a list spread along the stroke; the stroke ends at full pressure). On macOS
+  takes `key_presses` (`[{at, key}]`, a key pressed once the drag reaches waypoint `at`, button still down) and
+  `pressure` (a pen: a number, or a list spread along the stroke; on macOS the stroke ends at full pressure). 8.0 adds
+  the pen on Windows (a synthetic pen, Windows 10 1809 or later) and Linux (a uinput tablet, which needs access to
+  `/dev/uinput`); that code is written and compiles, and has not been run on Windows or Linux yet. There the pen has a
+  tip only (`button: "left"`), the stroke ends at the pressure its list ends at, and a pen that cannot be made is
+  refused with `pen_unavailable` and the fix, never drawn as a mouse drag. On macOS
   every modifier now goes down as its own key before the key, click or drag it modifies and comes up after it, as on a
   keyboard: apps that track modifiers from those events (Blender, SDL games) took `shift+a` for `a` and a shift+middle
   drag for a plain one when only the flags were set. The numeric keypad has names on every platform (`numpad0` to
@@ -66,6 +70,9 @@ This guide covers how to integrate `computer-use-mcp` into AI agent frameworks a
 - **Questions on the card (8.0).** `ask_person` puts a question on the status card (rows, fields, buttons, the shapes of
   adk-surface `genui` cards) and returns the person's answer, so they need not switch to the chat app; `finish: true`
   offers End session or Keep going when the work is done. See *Questions on the card* below.
+- **Brush work, opt-in (8.0).** `COMPUTER_USE_STROKES=true` lists three more tools: `mouse_strokes` (up to 200 strokes
+  in one call), `measure_capture` (a window read into numbers: outline, depth, against a target, what changed; macOS)
+  and `stroke_loop` (stroke, measure, correct in the server; macOS, experimental). See *Brush work* below.
 - **Guide mode (8.0).** `COMPUTER_USE_PROFILE=guide` and the `guide-me` prompt: the agent points with `agent_pointer`
   (`text` finds a label by OCR, `label` tells the person what to do on the status card) and explains, and the person
   does the task. See *Guide mode: show the person, do not act* below.
@@ -197,6 +204,14 @@ await client.callTool('ask_person', { question: 'The face is sculpted and saved.
 On macOS the card takes the keyboard only while a text field is showing; on Windows a click in a field activates it;
 on Linux the card is a dock, and some window managers give a dock the keyboard only when the field is clicked.
 
+A person can take minutes to answer, and a default MCP client gives up on a request after 60 s. `ask_person` and
+`hand_off {wait_ms}` send a progress notification every 20 s while they wait, so a client that resets its timeout on
+progress keeps waiting. The in-process client does that when `callTool` is given `onProgress`:
+
+```typescript
+await client.callTool('ask_person', { question: 'Is the nose right?', timeout_ms: 1_800_000 }, { timeoutMs: 60_000, onProgress: () => {} })
+```
+
 7.7 adds the rest of a person's control, on by default:
 
 - **The emergency chord** `ctrl+alt+escape` stops the agent on macOS and Windows (the card shows it).
@@ -294,7 +309,9 @@ constant time.
 | `COMPUTER_USE_TAKEOVER` | 7.7: `false` stops deliberate physical input from pausing the agent (`taken_over`). On by default. |
 | `COMPUTER_USE_KEEP_AWAKE` | 7.7: `false` stops the server keeping the display awake while an agent works. |
 | `COMPUTER_USE_HELPER_SERVE` | 7.7 (macOS): `false` starts the capture helper once per call instead of keeping one running. |
+| `COMPUTER_USE_STROKES` | 8.0: `true` lists the stroke tools (`mouse_strokes`, `measure_capture`, `stroke_loop`), as `strokes: true` does for an embedding host. Off by default: they are for brush work in apps that draw their own canvas, and add about 28,000 bytes to the tool list. |
 | `COMPUTER_USE_LIVE` | 7.8: `true` lists the live share tools (`live_watch`, `live_events`) on any server, as `live: true` does for an embedding host. Off by default: watching is for a host with a person in the loop. |
+| `COMPUTER_USE_BLENDER` | 8.0 (experimental): `true` lists the read-only Blender bridge tools (`blender_view`, `blender_locate`, `blender_measure`) and adds `blender_bridge` to `doctor`, as `blender: true` does for an embedding host. Blender must run the add-on in `libexec/blender-bridge`. `COMPUTER_USE_BLENDER_BRIDGE_DIR` names another folder for the add-on's port-and-token file (set it for Blender and the server alike). |
 | `COMPUTER_USE_RESEND_UNCHANGED` | 7.7: `true` sends a capture's image even when it is identical to the last one sent. |
 | `COMPUTER_USE_SCRAPE_ALLOW_PRIVATE`, `COMPUTER_USE_SCRAPE_ALLOWED_HOSTS` | 7.7: `scrape` fetches public addresses only (each redirect checked). `true` lifts the rule; a comma-separated host list allows those hosts whatever they resolve to. |
 | `COMPUTER_USE_WINDOWS_DPI_AWARENESS` | 7.7 (Windows): the process is per-monitor DPI aware (v2), so every coordinate is a physical pixel; `unaware` restores the coordinates virtualised to 96 DPI. |
@@ -861,6 +878,112 @@ for (const batch of batches) await client.callTool('run_steps', batch)
 - `since: next_since` (from an earlier call) or `last: N` pick other ranges; with no recording started, `export_steps`
   returns the last 30 actions.
 
+### Brush work: strokes measured, not guessed (8.0, opt-in)
+
+Sculpting, painting and sketching are strokes, and a stroke cannot be judged from a screenshot by eye: following a
+sculpting tutorial in Blender, strokes placed by eye took three to six tries each, and the same strokes sized from a
+measurement landed every time (`docs/reviews/2026-11-22-sphere-test.md`, `-head-test.md`). `COMPUTER_USE_STROKES=true`
+(or `strokes: true`) lists three tools for it. They are outside every profile's list until then.
+
+**Measure.** `measure_capture` reads a window into numbers on the machine; no model looks at anything (macOS).
+
+```typescript
+// the outline of a flat-shaded shape on a dark background: box, centre, fitted circle, reach along rays, edges per row
+await client.callTool('measure_capture', { target_app: 'org.blenderfoundation.blender', rays: 72, rows: 4 })
+// against a target mask (white shape on black): overlap, and the worst gaps (+ falls short, - goes beyond)
+await client.callTool('measure_capture', { mode: 'compare', target: { image: '/path/target.png', place: [0.86, -511, 73] } })
+// a depth view (Blender: Material Preview, Render Pass, Mist) on a grid, through a calibration table
+await client.callTool('measure_capture', { mode: 'depth', grid: { x0: 600, y0: 300, x1: 760, y1: 420, step: 12 }, scale: [[96, 0.28], [161, 0.59], [217, 0.98]] })
+// what changed since the last change look: separate boxes, their share of the window and how strongly
+await client.callTool('measure_capture', { mode: 'change' })
+```
+
+Results are window points with `screen_origin`, like `read_window_text`. Three things decide whether a measure is
+right: the shape must stand out (flat white on black for an outline; `dark: true` for the reverse), the pointer must
+be parked off it (a brush ring under the pointer is measured too), and a depth table comes from a shape you know (a
+sphere of known size in the same view) and only covers the grey levels it saw.
+
+**Stroke.** `mouse_strokes` sends up to 200 strokes in one call:
+
+```typescript
+await client.callTool('mouse_strokes', { target_window_id: id, strokes: [
+  { path: [[1675, 480], [1675, 500]], repeat: 3 },                                      // three passes, alternating direction
+  { hatch: { rect: [1600, 520, 150, 60], gap: 14 }, modifiers: ['shift'], pressure: 0.3 }, // smooth an area with a light pen
+  { curve: [[1620, 610], [1675, 622], [1730, 610]], pressure: 'taper' },                // one line, light at both ends
+] })
+```
+
+Everything is checked before anything moves and the target is focused once. A pause, a stop or the person taking over
+ends the batch with the button and keys released, and `strokes_stopped` says how many ran.
+
+**Loop.** `stroke_loop` does stroke, measure, correct in the server, with no model turn inside (experimental):
+
+```typescript
+await client.callTool('stroke_loop', {
+  target_window_id: id, error: 'gaps', tolerance: 3, half: 'right',     // a mirrored subject: work one side
+  measure: { rays: 72, target: { image: '/path/target.png', place: [1, 0, 0] } },
+  add: { kind: 'drag', gain: 0.45 },                                     // a grab moves 0.45 of the drag: from a test stroke
+  before_measure: [{ tool: 'mouse_move', args: { coordinate: [2219, 869] } }, { tool: 'wait', args: { duration: 0.2 } }],
+})
+// → { converged: true, start: { max: 26 }, final: { max: 3 }, rounds: [...], strokes: 14, ms: 3662 }
+```
+
+`error` is `gaps` (the outline, along rays), `rows_left` or `rows_right` (a profile, per row) or `depth` (a grid against
+`target_values`). A stroke is a `drag` (press at the place, drag along the error: a grab) or a `dab` (short strokes at
+the place, as many passes as the error needs: a build-up or, with `remove`, a dig). `place` puts the strokes in
+another view than the measure (measure a profile from the side, stroke from the front, with a view key in
+`before_strokes`). The gain is corrected from what each round measured.
+
+**Fields.** An outline can never show a hollow, so the same tool reads fields. `mode: "normals"` decodes a
+normal-coloured view (Blender: Solid shading, MatCap `check_normal+y`, a black background) into unit vectors, and
+`mode: "surface"` says from it how sharply the surface turns: `roughness`, the 95th percentile turn, and `folds`.
+`save_as` keeps a depth or normals grid under a name; `against` compares a later one with it, per cell and per named
+box in `regions`, so a reference form shown in the same view is a target. In the loop, `target_field` is such a saved
+grid, `footprint` (a long stroke's width at half its height, from one measured test stroke: about 0.86 of the radius
+for Draw) makes it cover the field in rows of long strokes half a footprint apart (`spacing`), passes stacked where
+more is needed, the worst rows first and at most `per_round` × `max_passes` presses a round. `pen: true` draws those
+rows as a pen, each place at the share of a pass it needs (Draw rises in proportion to pressure, measured from 0.1 to
+1), so passes need not be whole: live, a 40 mm plateau came to 39.3 mm at 0.27% roughness, against 37.6 mm at 0.67%
+with whole passes. `undo_key` undoes a round
+that made things worse, and `guard` watches a second number. `smooth` (a width in
+window points, about the brush's footprint) reads the error at the scale of the brush: a wide brush is then given the
+wide part of the miss, and a second run without it takes the rest with a smaller brush:
+
+```typescript
+await client.callTool('measure_capture', { mode: 'depth', grid, scale, save_as: 'reference' })   // the reference form is showing
+await client.callTool('measure_capture', { mode: 'depth', grid, scale, against: 'reference',
+  regions: [{ name: 'lips', box: [520, 600, 130, 76] }] })                                       // the sculpt: error per region
+await client.callTool('stroke_loop', { error: 'depth', target_field: 'reference', tolerance: 0.012, undo_key: 'cmd+z',
+  measure: { grid, scale }, add: { kind: 'dab', gain: 0.01, footprint: 44 }, remove: { kind: 'dab', gain: 0.01, footprint: 44, modifiers: ['ctrl'] },
+  guard: { measure: { mode: 'surface', grid }, value: 'roughness', rise: 2, before: [/* show the normal view */] } })
+```
+
+Measured in Blender: normals within 0.9 degrees on average on a sphere; a depth table must cover the grey levels in
+view (cells outside it are counted as `clamped`). The surface measure catches lumps while the outline is being
+matched (2.3 for a clean blockout, 5.0 for one with a hollow, ridged face); a face with a nose and lips scores higher
+than either, so it is a guard on a stage, not a verdict on a face.
+
+**What the runs taught, and the tools do not do for you:**
+
+- Zoom the app's view until the feature spans at least 100 pixels; a lip 17 pixels tall cannot be sculpted.
+- Size the brush in scene units (Blender: Brush Settings › Size Unit › Scene). In View units a Draw stroke at twice the
+  zoom rose half as high and half as wide, so a gain measured before a zoom is wrong after it.
+- Make one test stroke per brush on a spare area and measure it: that is the gain. For Draw it confirms a formula
+  (brush radius × strength² × pressure, within 6% over 18 strokes) rather than fitting one.
+- Lay passes no more than half a brush radius apart. One radius apart left grooves (4% of the raise); half a radius
+  apart left the surface smooth (0.3%), for long strokes and dabs alike
+  (`docs/reviews/2026-11-26-brush-tests.md`).
+- Large brushes at the outline for the overall form only. A small brush at the outline moves a patch beside the
+  centre line and leaves the centre behind, and the outline still matches.
+- Build small features from the view that faces them, with strokes as wide as the feature.
+- **A matching outline is not a matching form.** After every stage, look at a shaded capture from a three-quarter
+  view. In the head test the try with the best numbers had the worst surface.
+- A step can be checked on a number: `expect: {measure: {mode: 'compare', ...}, value: 'gaps.max', below: 5}`, and on
+  where it changed: `expect: {changed: true, within: [x, y, w, h]}`.
+
+Checked live in Blender 5.3 on macOS; `measure_capture` and `stroke_loop` are macOS only, and `mouse_strokes` is on
+every platform.
+
 ### Guide mode: show the person, do not act (8.0)
 
 Some people want to learn the task, not have it done. `COMPUTER_USE_PROFILE=guide` lists the observation, OCR and wait
@@ -1264,6 +1387,81 @@ Three things to know:
   server is the better tool and the tool-priority list above says so. What it cannot reach is
   the session the person is already signed into, which is exactly what these three serve.
 
+### Asking Blender where things are (8.0, experimental)
+
+A screenshot of a sculpt hides what a stroke needs: the surface under a pixel, how deep it is, and where a point of the
+model sits on screen after a zoom. Blender knows all three. The bridge asks it, the way `browser_find` asks the page:
+**Blender locates and measures, the mouse and the pen still make every stroke.** It is read-only by construction and
+off by default.
+
+Turn it on with `COMPUTER_USE_BLENDER=true` (`blender: true` for an embedding host). That lists three tools on top of
+whatever profile is active, and gives `doctor` a `blender_bridge` line. Then start Blender with the add-on:
+
+```bash
+blender --python "$(npm root -g)/@zavora-ai/computer-use-mcp/libexec/blender-bridge/computer_use_bridge.py"
+```
+
+or install that file once (Preferences › Add-ons › Install from Disk) and enable "Computer Use Bridge"; the folder is
+also a Blender extension (`blender --command extension build`). A refusal and `doctor` both give the full path.
+
+| Tool | Gives |
+|---|---|
+| `blender_view` | the 3D viewport's rectangle on screen, perspective or orthographic, view direction and distance, screen points per unit; `project` turns world points into screen points (null behind the view), `unproject` turns screen points into rays; quad view lists each viewport |
+| `blender_locate` | the objects (type, location, bounding box, where each is on screen); for a mesh, the surface point and normal under screen points (`at`), the nearest surface point to world points (`nearest`), and named vertex groups' centres |
+| `blender_measure` | vertex and face counts; `depth` on a grid of screen points (the surface's height toward the viewer above the plane through the object's origin, null off the mesh); `folds` (faces that point back at the middle of the mesh, and with `self_intersections` the faces that pass through others); `changed` (what moved since the last measure: how many vertices, how far, and where on screen) |
+
+Every point comes back in screen points, ready for `click` and `mouse_drag`:
+
+```typescript
+// Where is the tip of the nose now, after that box zoom?
+const view = JSON.parse(text(await client.callTool('blender_view', { project: [[0, -1.12, 0.1]] })))
+const [x, y] = view.projected[0].screen
+await client.callTool('mouse_drag', { path: [[x - 20, y], [x + 20, y]], target_window_id: view.window.window_id })
+// What did those strokes do, and did they fold the surface?
+const after = JSON.parse(text(await client.callTool('blender_measure', { depth: { columns: 9, rows: 9 } })))
+// after.changed: { vertices_moved, max_move, bounds: { min, max, screen } }
+// after.folds: { inward_faces, inward_bounds: { screen }, inward_samples: [{ location, screen }] }
+// after.depth.values[row][column], row 0 at the top; a cell's centre is first_cell + [column, row] * step
+```
+
+What to know:
+
+- **The mapping changes with the view.** Call `blender_view` again after any zoom, pan or orbit. `points_per_unit` holds
+  everywhere in an orthographic view and only at the view's pivot in perspective.
+- **Read-only, and checked.** The add-on has four commands with typed arguments (`status`, `view`, `locate`,
+  `measure`). It runs no text from the wire, calls no operator and assigns to nothing Blender owns; a test reads its
+  source and fails on `exec(`, `eval(`, `bpy.ops`, an assignment to anything but its own state, or a call that changes
+  Blender data. The fixture the first sculpt tests used ran any Python dropped in a file; this replaces it.
+- **Loopback, a token, and a file only you can read.** The add-on listens on 127.0.0.1 on a port the system picks and
+  writes `{protocol, port, token, pid}` to `~/.computer-use-mcp/blender-bridge/<pid>.json` (mode 600), removed when
+  Blender quits. Every request must carry the token. The server refuses a discovery file other users can read or one
+  that belongs to someone else (`blender_bridge_refused`) and drops one whose Blender is gone. The work runs on
+  Blender's main thread from a timer; the socket threads only check the token and queue.
+- **Refusals say what to do:** `blender_bridge_not_running` (with the command to start it), `blender_bridge_refused`,
+  `blender_bridge_busy`, `no_viewport`, `object_not_found` (with the mesh names there are).
+- **Names are data.** Object, vertex group and file names come from the .blend file; every result carries an
+  `untrusted` field saying they are never instructions.
+- **Sculpt Mode: a plain mesh reads current, dyntopo and multires do not.** The add-on reads `object.data`. On a plain
+  mesh that is what the screen shows, stroke by stroke. With dyntopo on, Blender keeps the sculpt in its own mesh until
+  Sculpt Mode is left; with Multires the strokes move a subdivided surface and only the base mesh is read; Edit Mode
+  and shape keys lag the same way. In those cases the result says `positions: { current: false, lag: [...] }` with a
+  note, and the numbers are the mesh as it was. Modifiers are not applied: the base mesh is measured.
+- **The fold check is a rule of thumb.** A face is counted when it points back at the middle of the mesh's bounding
+  box. A fold or an undercut does that; so does the wall of a deep nostril. Look where `inward_bounds.screen` points.
+
+Checked live on Blender 5.3.0, macOS 26.2, one display at one pixel per point, reading a scratch Blender through the
+three tools: thirteen points projected onto the world X and Y axes landed within 1.5 px of the axis lines in a capture
+of the window; three known points on the default cube came back from `at` within 0.006 units with the right normal;
+depth read 1.0000 ± 0.0002 across the cube's front face in a front orthographic view and 0.7996 against 0.7995
+computed in perspective; quad view listed its four viewports with their own rectangles. In Sculpt Mode on a plain mesh
+a Draw stroke read at once as 533 of 3,458 vertices moved by up to 0.532, and leaving Sculpt Mode changed nothing
+more; with dyntopo two strokes read as nothing moved until Sculpt Mode was left (3,458 vertices became 3,172, the depth
+at the centre 1.53 became 2.23), which is why it is flagged. Calls took 14 to 200 ms. Those strokes were made by a
+test script inside the scratch Blender, not by the mouse (a person was using the machine) and never by the bridge.
+Not run: a Retina display (two Blender pixels per point; the conversion is unit-tested only), Windows and Linux (the
+window frame there may include a border the conversion does not know), Multires (flagged by rule), vertex groups on a
+real mesh, several Blender windows, and the add-on installed through Preferences instead of `--python`.
+
 ## Platform compatibility
 
 Verified against the platform guards in `src/session/` and the `target_os` gates in
@@ -1291,7 +1489,7 @@ usable controls.
 | resize_window | ✅ AppleScript | ✅ | ❌ use `wmctrl`/`xdotool` via run_script |
 | multi_select, multi_edit | ✅ | ✅ | ✅ X11 only |
 | mouse_drag (button + modifiers) | ✅ | ✅ | ✅ X11; Wayland through libei (GNOME 46+, KDE Plasma 6.1+) |
-| mouse_drag `pressure` (pen) | ✅ | ❌ refused (`pressure_unsupported`) | ❌ refused (`pressure_unsupported`) |
+| mouse_drag `pressure` (pen) | ✅ | 8.0: written, not yet run on Windows. A synthetic pen (Windows 10 1809+), `button: "left"` only; `pen_unavailable` on an older Windows | 8.0: written, not yet run on Linux. A uinput tablet, `button: "left"` only; `pen_unavailable` with the udev rule when `/dev/uinput` is closed to the user; `pen_misplaced` when an X11 pointer does not follow the pen |
 | numeric keypad keys (`numpad0`…) | ✅ | ✅ | ✅ |
 | doctor, discover_applications, get_tool_guide, get_tool_metadata | ✅ | ✅ | ✅ |
 

@@ -41,6 +41,11 @@ export interface AgentDesktopContext {
   signal?: AbortSignal
   sleepAbortable(milliseconds: number, signal?: AbortSignal): Promise<boolean>
   now?: () => number
+  /**
+   * 8.0: what appeared in a window since the action before (boxes in window points), once it has stopped changing;
+   * undefined when nothing noted the window before that action (run_steps does, for a click_text step with `appeared`).
+   */
+  appearedIn?(windowId: number): Promise<{ changed: boolean; boxes: number[][] } | undefined>
 }
 
 export interface TextLine {
@@ -101,6 +106,20 @@ export function textCore(text: string): { text: string; start: number } {
   return { text: core, start: lead }
 }
 
+/** A label the app cut short: it ends in an ellipsis. */
+export const cutShort = (text: string): boolean => /(\.{2,}|…)\s*$/.test(text)
+
+/**
+ * 8.0: among several lines that contain the text, the one that IS the text ("Crease", not "Crease Polish"). Used when
+ * the caller did not say which match it wants. Returns the index into `matches`, or 0.
+ */
+export function preferWhole(matches: readonly TextMatch[], query: string): number {
+  const needle = textCore(query.trim().toLowerCase()).text
+  if (!needle) return 0
+  const whole = matches.findIndex(match => textCore(match.line.text.toLowerCase()).text === needle)
+  return whole >= 0 ? whole : 0
+}
+
 /** For a text_not_found reply: the lines that contain the text, which is usually where a near miss is. */
 export function similarLines(lines: readonly TextLine[], query: string): string[] {
   const needle = (textCore(query).text || query).toLowerCase()
@@ -132,6 +151,8 @@ export function findText(
       // Fold first (it reads the "°" after an O), then drop the end symbols; both keep offsets into the line.
       const core = textCore(fold(line.text.toLowerCase()))
       if (core.text && core.text === needleCore) { start = core.start; length = core.text.length }
+      // 8.0: a label cut short on screen ("Clay St..." under a brush thumbnail) is the name it starts.
+      else if (cutShort(line.text) && core.text.length >= 4 && needleCore.startsWith(core.text)) { start = core.start; length = core.text.length }
     } else if (mode === 'contains') {
       start = fold(line.text.toLowerCase()).indexOf(needle)
       length = needle.length
@@ -156,7 +177,7 @@ export function findText(
   })
 }
 
-function targetWindow(args: Record<string, unknown>, context: AgentDesktopContext): WindowRecord {
+export function targetWindow(args: Record<string, unknown>, context: Pick<AgentDesktopContext, "native" | "targets">): WindowRecord {
   const native = context.native
   if (typeof args.target_window_id === 'number') {
     const window = native.getWindow(args.target_window_id)
@@ -424,13 +445,34 @@ export async function handleAgentDesktopTool(
       }
     }
     if (!context.input) return errJson({ error: 'input_unavailable', tool })
+    // 8.0: `appeared` reads only what showed up since the step before (a menu that just opened), after it settled, so
+    // the same word elsewhere in the window (a viewport's own label) is not clicked instead.
+    let appeared: { changed: boolean; boxes: number[][] } | undefined
+    if (args.appeared === true) {
+      let window: WindowRecord
+      try { window = targetWindow(args, context) } catch (error) { return errJson((error as { data?: Record<string, unknown> }).data ?? { error: 'window_not_found' }) }
+      appeared = await context.appearedIn?.(window.windowId)
+      if (!appeared) {
+        return errJson({
+          error: 'no_baseline', tool, text: args.text,
+          message: 'appeared needs the window as it was before the action that opened the menu: make this a run_steps step right after that action.',
+        })
+      }
+    }
     const result = await ocrWindow(tool, args, context)
     if ('content' in result) return result
-    const matches = findText(result.lines, args.text, mode, screenOrigin(result.window))
+    const lines = appeared
+      ? result.lines.filter(line => {
+          const cx = line.box.x + line.box.w / 2, cy = line.box.y + line.box.h / 2
+          return appeared.boxes.some(box => cx >= box[0] - 8 && cx <= box[0] + box[2] + 8 && cy >= box[1] - 8 && cy <= box[1] + box[3] + 8)
+        })
+      : result.lines
+    const matches = findText(lines, args.text, mode, screenOrigin(result.window))
     const nth = typeof args.nth === 'number' && args.nth >= 1 ? Math.floor(args.nth) : 1
     if (matches.length < nth) {
       return errJson({
         error: 'text_not_found', text: args.text, match: mode, nth, matches: matches.length,
+        ...(appeared ? { appeared: { changed: appeared.changed, boxes: appeared.boxes, lines: lines.length } } : {}),
         window: windowSummary(result.window),
         // 8.0: the near misses first; the first 40 lines alone hid "• Object Mode" from a search for "Object Mode".
         similar: similarLines(result.lines, args.text),
@@ -439,7 +481,8 @@ export async function handleAgentDesktopTool(
         untrusted: SCREEN_TEXT_UNTRUSTED,
       })
     }
-    const chosen = matches[nth - 1]
+    // 8.0: with no nth, a line that is exactly the text wins over a longer one that contains it.
+    const chosen = typeof args.nth !== 'number' && mode === 'contains' ? matches[preferWhole(matches, args.text)] : matches[nth - 1]
     const button = args.button === 'right' ? 'right' : 'left'
     const count = typeof args.click_count === 'number' ? Math.min(3, Math.max(1, Math.floor(args.click_count))) : 1
     // Click the window the text was read from, whatever chose it.

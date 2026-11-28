@@ -32,6 +32,8 @@ export interface ActionContract {
   delivery?: 'hid' | 'pid'
   hint?: string
   next_call?: NextCall
+  /** 8.0: with `verify`, where the target changed and by how much (window points). */
+  change?: Record<string, unknown>
 }
 
 export const HINT_MAX = 240
@@ -157,6 +159,16 @@ export const REFUSALS: Readonly<Record<string, RefusalAdvice>> = {
   looks_like_control: {
     hint: 'A status-card button may not read like the card\'s own controls or a decision. Name the answer itself ("Use the blue one", "Skip").',
   },
+  strokes_stopped: {
+    hint: 'The batch of strokes was stopped part way (a pause, a stop, the person taking over, or a cancel). The reply says how many ran; measure or look before doing the rest.',
+    next: () => controlStatus,
+  },
+  measure_unavailable: {
+    hint: 'Measuring a capture needs the macOS capture helper (macOS 14 or later). Look with screenshot or zoom instead.',
+  },
+  target_not_found: {
+    hint: 'The target image must be an existing PNG or JPEG file: a white shape on black, placed with place [scale, x, y].',
+  },
   taken_over: {
     hint: 'The person took over the mouse or keyboard. Wait until control_status says running again, then look before acting.',
     next: () => controlStatus,
@@ -248,6 +260,19 @@ export const REFUSALS: Readonly<Record<string, RefusalAdvice>> = {
     hint: 'The native module predates this capability. Rebuild it (npm run build:native) or reinstall the package.',
     next: () => ({ tool: 'doctor', arguments: { include_remediation: true } }),
   },
+  // 8.0: mouse_drag {pressure}, a pen on every platform.
+  pressure_unsupported: {
+    hint: 'No pen for this call: the native module has none here, or the button is not left (a pen draws with its tip). Follow remediation, or omit pressure for a mouse drag.',
+    next: () => ({ tool: 'doctor', arguments: { include_remediation: true } }),
+  },
+  pen_unavailable: {
+    hint: 'The pen device could not be made or used; the message says why and what the person changes (Linux: access to /dev/uinput; Windows 10 1809 or later). Nothing was drawn as a mouse instead: omit pressure for that.',
+    next: () => ({ tool: 'doctor', arguments: { include_remediation: true } }),
+  },
+  pen_misplaced: {
+    hint: 'The pen did not land where it was sent, so the tip never went down and nothing was drawn. The message says where it went and why; omit pressure for a mouse drag.',
+    next: (args) => ({ tool: 'screenshot', arguments: targetArgs(args) }),
+  },
   accessibility_permission_denied: {
     hint: 'The host lacks the input permission (Accessibility; on macOS 27.3, System & App Protection Override, per app), so macOS discards its input. The person grants it, then restarts the host; doctor says where.',
     next: () => ({ tool: 'doctor', arguments: { include_remediation: true } }),
@@ -294,6 +319,26 @@ export const REFUSALS: Readonly<Record<string, RefusalAdvice>> = {
   frame_changed: {
     hint: 'No step ran: the window is not the size the steps were recorded at. Resize it back, or record the steps again at this size.',
     next: () => ({ tool: 'get_target', arguments: {} }),
+  },
+  // 8.0 (experimental): the read-only Blender bridge (blender_view, blender_locate, blender_measure).
+  blender_bridge_not_running: {
+    hint: 'No Blender with the bridge add-on answered. Start Blender with the command in `start` (--python and the add-on file in `addon`), or enable the add-on in Blender, then call again.',
+    next: () => ({ tool: 'doctor', arguments: { include_remediation: true } }),
+  },
+  blender_bridge_refused: {
+    hint: 'The bridge\'s discovery file or token was not accepted: the file must be yours and readable by you alone (mode 600), and its token this Blender\'s. Restart Blender with the add-on to write a fresh one.',
+    next: () => ({ tool: 'doctor', arguments: { include_remediation: true } }),
+  },
+  blender_bridge_busy: {
+    hint: 'Blender did not answer in time: its main thread is busy (a long operation, a render, a very large mesh). Wait and ask again, and ask for less on a large mesh (a smaller grid, no self_intersections).',
+    next: () => wait(2),
+  },
+  no_viewport: {
+    hint: 'That Blender window shows no 3D viewport with that index (or Blender runs in the background). Look at the window, open a 3D Viewport in it, or pass another window or viewport index.',
+    next: (args) => ({ tool: 'screenshot', arguments: targetArgs(args) }),
+  },
+  object_not_found: {
+    hint: 'No mesh object has that name in the view layer (or nothing is active). Pick a name from `meshes` in this reply, or list the objects with blender_locate and no arguments.',
   },
   aborted: {
     hint: 'The call was cancelled before it finished (the person paused or stopped, or the host cancelled). Look before retrying.',

@@ -41,6 +41,8 @@ import { ScriptingService } from './session/scripting-service.js'
 import { OpenAiCompatibilityHandler } from './session/openai-handler.js'
 import { handleCoreTool } from './session/core-handlers.js'
 import { findText, handleAgentDesktopTool, mapOcrLines, similarLines } from './session/agent-desktop-handlers.js'
+import { describeChange, measureWindow, type SavedField } from './session/measure-handlers.js'
+import { runStrokeLoop, type LoopOptions, type LoopStroke } from './session/stroke-loop.js'
 import { REDACTED, StepJournal, cleanArgs, exportSteps, holdsRedaction, textUnder, type JournalWindow, type RecordInput } from './session/step-journal.js'
 import { listClassifiedWindows, resolveAppWindow } from './session/window-select.js'
 import { buildQuestion, normaliseAnswer } from './session/ask-card.js'
@@ -50,6 +52,7 @@ import { defaultPidDeliveryPath, PidDeliveryStore } from './session/pid-delivery
 import { createUserActivityGuard, type UserActivityGuard } from './session/user-activity.js'
 import { maskCardInCaptures } from './session/card-guard.js'
 import { LiveWatcher } from './session/live-watcher.js'
+import { BlenderBridge } from './session/blender-handlers.js'
 import { OperatorControl, defaultCardPresenter, describeAction, emergencyChord, statusCardEnabled, takeoverEnabled } from './session/operator-control.js'
 import {
   errJson,
@@ -91,6 +94,8 @@ export interface Session {
   getLastScreenshot?(): { mimeType: string; data: string; capturedAt: number; targetArgs?: Record<string, unknown> } | undefined
   /** 7.8: the live share watcher, idle until the live tools or a host start it. */
   live?: LiveWatcher
+  /** 8.0 (experimental): the read-only Blender bridge client; it connects only when a blender_* tool or doctor asks. */
+  blender?: BlenderBridge
 }
 
 export type ElicitApproval = (ctx: {
@@ -190,8 +195,20 @@ export interface SessionOptions {
    * pointer (default `jump`; `COMPUTER_USE_POINTER_MOTION=glide`).
    */
   pointerMotion?: PointerMotion
+  /**
+   * 8.0: how often a call that waits for the person (ask_person, hand_off with wait_ms) reports progress, so a client
+   * that resets its request timeout on progress does not give up while the card still shows the question. Default 20 s.
+   */
+  keepAliveMs?: number
+  /** 8.0: the opt-in tool groups that are on (`strokes`); a tool of a group that is off is neither listed nor callable. */
+  groups?: readonly string[]
   /** 8.0: how often a hand-off's watcher polls (tests shorten it). */
   handOffPollMs?: number
+  /**
+   * 8.0 (experimental): the read-only Blender bridge is on (default `COMPUTER_USE_BLENDER=true`), so doctor reports
+   * it. The server lists `blender_view`, `blender_locate` and `blender_measure` under the same option.
+   */
+  blender?: boolean
   validateArguments?: (tool: string, args: Record<string, unknown>) =>
     | { ok: true; args: Record<string, unknown> }
     | { ok: false; issues: Array<{ path: string; message: string }> }
@@ -341,6 +358,8 @@ export function createSession(opts: SessionOptions = {}): Session {
     control,
     sensitiveApps: sensitiveApps(process.env, IS_WINDOWS),
   })
+  // 8.0 (experimental): the read-only Blender bridge. It holds nothing open; it connects when a blender_* tool asks.
+  const blenderBridge = new BlenderBridge({ listWindows: () => n.listWindows() })
 
   const legacyPolicy = createLegacyPolicyRuntime({
     activeProfile,
@@ -403,6 +422,7 @@ export function createSession(opts: SessionOptions = {}): Session {
       controlStatus: () => control.status(),
       // 8.0: which addon loaded (only when this session loaded it; an embedding host's own native is its business).
       addon: () => (opts.native ? undefined : describeLoadedAddon()),
+      ...((opts.blender ?? process.env.COMPUTER_USE_BLENDER === 'true') ? { blenderBridge: () => blenderBridge.doctor() } : {}),
       agentDesktop: async () => {
         const availability = macosHelper ? await macosHelper.ensure() : null
         return {
@@ -427,7 +447,7 @@ export function createSession(opts: SessionOptions = {}): Session {
   const profileName = parseProfile(activeProfile)
   const callable = (name: string): boolean => {
     const meta = getToolMeta(name)
-    return Boolean(meta && toolInProfile(meta, profileName) && toolAvailableOn(meta, process.platform))
+    return Boolean(meta && toolInProfile(meta, profileName) && toolAvailableOn(meta, process.platform, opts.groups ?? []))
   }
 
   /** Every reply through the result contract: effect, route and delivery on actions; hint and next_call on refusals. */
@@ -608,8 +628,22 @@ export function createSession(opts: SessionOptions = {}): Session {
       result = await (async (): Promise<ToolResult> => {
       if (tool === 'run_steps') return runSteps(args, signal, requestContext)
       if (tool === 'export_steps') return exportStepsTool(args)
-      if (tool === 'hand_off') return handOffTool(args, signal)
-      if (tool === 'ask_person') return askPersonTool(args, signal)
+      {
+        // 8.0: a tool of an opt-in group that is off is not callable, whatever reached here.
+        const group = getToolMeta(tool)?.group
+        if (group && !(opts.groups ?? []).includes(group)) {
+          return errJson({ error: 'tool_unavailable', tool, message: `${tool} belongs to the opt-in group "${group}", which is off here (COMPUTER_USE_STROKES=true turns it on).` })
+        }
+      }
+      if (tool === 'measure_capture') {
+        return measureWindow(args, {
+          native: n, targets: targetController, fields: savedFields, ...(macosHelper ? { helper: macosHelper } : {}), ...(signal ? { signal } : {}),
+          ...(requestContext?.clientRoots ?? opts.getClientRoots?.() ? { clientRoots: requestContext?.clientRoots ?? opts.getClientRoots?.() } : {}),
+        })
+      }
+      if (tool === 'stroke_loop') return strokeLoopTool(args, signal, requestContext)
+      if (tool === 'hand_off') return handOffTool(args, signal, onProgress)
+      if (tool === 'ask_person') return askPersonTool(args, signal, onProgress)
       if (tool === 'agent_pointer' && typeof args.text === 'string' && args.text) return pointAtText(args, signal)
       const clientRoots = requestContext?.clientRoots ?? opts.getClientRoots?.()
       const extracted = await handleAdminTool(tool, args, {
@@ -646,6 +680,7 @@ export function createSession(opts: SessionOptions = {}): Session {
         sleepAbortable,
         ...(macosHelper ? { helper: macosHelper } : {}),
         ...(signal ? { signal } : {}),
+        appearedIn: windowId => appearedIn(windowId, signal),
       })
       if (agentDesktopResult) return agentDesktopResult
       const accessibilityContext = {
@@ -1022,11 +1057,27 @@ export function createSession(opts: SessionOptions = {}): Session {
     stopped: 'The person stopped the agent; report what you have and finish.',
     closed: 'The session is closed.',
   }
-  async function askPersonTool(args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
+  /**
+   * 8.0: while a call waits for the person, tell the client it is alive. A default MCP client gives up on a request
+   * after 60 s; one that resets its timeout on progress keeps waiting as long as these arrive (seen live: an answer
+   * after a minute was lost).
+   */
+  function keepAlive(onProgress: ProgressReporter | undefined, message: string): () => void {
+    if (!onProgress) return () => {}
+    const started = Date.now()
+    const timer = setInterval(() => {
+      try { onProgress({ progress: Math.round((Date.now() - started) / 1000), message }) } catch { /* best effort */ }
+    }, Math.max(50, opts.keepAliveMs ?? 20_000))
+    timer.unref?.()
+    return () => clearInterval(timer)
+  }
+  async function askPersonTool(args: Record<string, unknown>, signal?: AbortSignal, onProgress?: ProgressReporter): Promise<ToolResult> {
     const built = buildQuestion(args, `q${Date.now().toString(36)}${++askSeq}`)
     if (!built.ok) return errJson({ error: built.error, tool: 'ask_person', message: built.message, hint: built.hint })
     const timeoutMs = typeof args.timeout_ms === 'number' ? Math.min(1_800_000, Math.max(5_000, args.timeout_ms)) : 300_000
-    const result = await control.ask(built.question, { timeoutMs, ...(signal ? { signal } : {}) })
+    const alive = keepAlive(onProgress, 'Waiting for the person to answer on the status card.')
+    let result: Awaited<ReturnType<typeof control.ask>>
+    try { result = await control.ask(built.question, { timeoutMs, ...(signal ? { signal } : {}) }) } finally { alive() }
     if (!result.answered) return okJson({ answered: false, reason: result.reason, waitedMs: result.waitedMs, hint: ASK_HINTS[result.reason] })
     const answer = normaliseAnswer(built.question, result.answer)
     if (built.question.finish && answer.action === 'end') {
@@ -1044,7 +1095,7 @@ export function createSession(opts: SessionOptions = {}): Session {
   }
 
   /** hand_off: ask the person to do something only they should do; done: they said it is finished. */
-  async function handOffTool(args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
+  async function handOffTool(args: Record<string, unknown>, signal?: AbortSignal, onProgress?: ProgressReporter): Promise<ToolResult> {
     if (args.action === 'done') {
       const resumed = control.endHandOff()
       stopHandOffWatch()
@@ -1073,7 +1124,10 @@ export function createSession(opts: SessionOptions = {}): Session {
     const card = control.status().card
     const waitMs = typeof args.wait_ms === 'number' ? Math.min(600_000, Math.max(0, args.wait_ms)) : 0
     const started = Date.now()
-    while (waitMs > 0 && control.state() === 'paused' && Date.now() - started < waitMs && !signal?.aborted) await sleep(250)
+    const alive = waitMs > 0 ? keepAlive(onProgress, 'Waiting for the person to finish and press Resume.') : () => {}
+    try {
+      while (waitMs > 0 && control.state() === 'paused' && Date.now() - started < waitMs && !signal?.aborted) await sleep(250)
+    } finally { alive() }
     const resumed = control.state() === 'running'
     return okJson({
       handed_off: true, asked: message, resumed, waitedMs: Date.now() - started,
@@ -1083,6 +1137,112 @@ export function createSession(opts: SessionOptions = {}): Session {
         : card.enabled ? 'The status card asks the person and shows Resume. Tell them too; wait (control_status, or hand_off with wait_ms) until it says running.'
           : 'No status card here: ask the person in the conversation, and when they say it is done call hand_off with action done.',
     })
+  }
+
+  // ── 8.0: where a window changed ───────────────────────────────────────────
+  let changeSeq = 0
+  /** Note the window now (macOS capture helper); the key names this "before" for readChangeWatch. */
+  async function startChangeWatch(windowId: number | undefined, signal?: AbortSignal): Promise<string | undefined> {
+    if (windowId === undefined || !macosHelper?.supportsCapture()) return undefined
+    const key = `expect:${windowId}:${++changeSeq}`
+    try { await macosHelper.capture({ windowId, diff: key, diffOnly: true }, signal); return key } catch { return undefined }
+  }
+  async function readChangeWatch(windowId: number, key: string, frame: { x: number; y: number; width: number; height: number }, signal?: AbortSignal): Promise<Record<string, unknown> | undefined> {
+    if (!macosHelper?.supportsCapture()) return undefined
+    try {
+      const captured = await macosHelper.capture({ windowId, diff: key, diffOnly: true, diffHold: true }, signal)
+      return captured.diff ? describeChange(captured.diff, frame) : undefined
+    } catch { return undefined }
+  }
+
+  // 8.0: click_text {appeared}: the window as it was before the action that opened a menu, noted by run_steps.
+  const appearBaseline = new Map<number, string>()
+  async function appearedIn(windowId: number, signal?: AbortSignal): Promise<{ changed: boolean; boxes: number[][] } | undefined> {
+    const key = appearBaseline.get(windowId)
+    const window = n.getWindow(windowId)
+    if (!key || !window) return undefined
+    const frame = { x: 0, y: 0, width: window.bounds.width, height: window.bounds.height }
+    // wait until two looks in a row say the same (the menu has finished drawing), at most 1.5 s
+    let last: Record<string, unknown> | undefined
+    for (let look = 0; look < 10; look++) {
+      const now = await readChangeWatch(windowId, key, frame, signal)
+      if (!now) return undefined
+      if (last && JSON.stringify(last.boxes) === JSON.stringify(now.boxes)) { last = now; break }
+      last = now
+      await sleep(150)
+    }
+    return { changed: last?.changed === true, boxes: ((last?.boxes as Array<{ box: number[] }> | undefined) ?? []).map(entry => entry.box) }
+  }
+
+  /** 8.0 (R2): grids kept by measure_capture {save_as}: a reference form's depth or normals, for {against} and stroke_loop. */
+  const savedFields = new Map<string, SavedField>()
+
+  // ── stroke_loop (8.0, opt-in group strokes) ──────────────────────────────
+  async function strokeLoopTool(args: Record<string, unknown>, signal: AbortSignal | undefined, requestContext?: SessionRequestContext): Promise<ToolResult> {
+    const target: Record<string, unknown> = {}
+    for (const key of ['target_app', 'target_window_id', 'target_title']) if (args[key] !== undefined) target[key] = args[key]
+    const measureArgs = { ...target, ...(args.measure && typeof args.measure === 'object' ? args.measure as Record<string, unknown> : {}) }
+    const errorKind = args.error as LoopOptions['error']
+    // the measure has to return what the error is read from
+    if (errorKind === 'gaps') { measureArgs.mode = 'compare'; if (typeof measureArgs.rays !== 'number') measureArgs.rays = 72 }
+    if (errorKind === 'rows_left' || errorKind === 'rows_right') { measureArgs.mode = 'compare'; if (typeof measureArgs.rows !== 'number') measureArgs.rows = 1; measureArgs.rays = 0 }
+    if (errorKind === 'depth') measureArgs.mode = 'depth'
+    const number = (key: string, fallback: number) => typeof args[key] === 'number' ? args[key] : fallback
+    const options: LoopOptions = {
+      error: errorKind, add: args.add as LoopStroke, ...(args.remove ? { remove: args.remove as LoopStroke } : {}),
+      tolerance: number('tolerance', 1), maxRounds: number('max_rounds', 12), perRound: number('per_round', 6), minGap: number('min_gap', 30),
+      undershoot: number('undershoot', 0.6), maxDrag: number('max_drag', 80), maxPasses: number('max_passes', 4), inset: number('inset', 6),
+      half: args.half === 'right' || args.half === 'left' ? args.half : 'all',
+      ...(Array.isArray(args.y_range) && args.y_range.length === 2 ? { yRange: args.y_range as [number, number] } : {}),
+      ...(args.place && typeof args.place === 'object' ? { place: args.place as NonNullable<LoopOptions['place']> } : {}),
+      ...(Array.isArray(args.target_values) ? { targetValues: args.target_values as Array<Array<number | null>> } : {}),
+      worse: args.undo_key ? 'undo' : 'stop',
+      ...(typeof args.smooth === 'number' && args.smooth > 0 ? { smooth: args.smooth } : {}),
+      ...(args.guard && typeof args.guard === 'object' ? { guard: { ...(typeof (args.guard as Record<string, unknown>).max === 'number' ? { max: (args.guard as Record<string, number>).max } : {}), ...(typeof (args.guard as Record<string, unknown>).rise === 'number' ? { rise: (args.guard as Record<string, number>).rise } : {}) } } : {}),
+    }
+    // 8.0 (R2): the target can be a field saved from a reference form shown in the same view.
+    if (errorKind === 'depth' && typeof args.target_field === 'string') {
+      const saved = savedFields.get(args.target_field)
+      if (!saved || saved.kind !== 'depth' || !saved.values) {
+        return errJson({ error: 'field_not_found', tool: 'stroke_loop', message: `No depth field was saved as "${args.target_field}"; saved: ${[...savedFields.keys()].join(', ') || 'none'}.` })
+      }
+      options.targetValues = saved.values
+    }
+    const guard = args.guard && typeof args.guard === 'object' ? args.guard as Record<string, unknown> : undefined
+    const undoKey = typeof args.undo_key === 'string' && args.undo_key ? args.undo_key : undefined
+    const hooks = { before_measure: args.before_measure, before_strokes: args.before_strokes } as Record<string, unknown>
+    const outcome = await runStrokeLoop(options, {
+      measure: () => dispatchChecked('measure_capture', measureArgs, signal, undefined, requestContext),
+      strokes: list => dispatch('mouse_strokes', { ...target, strokes: list }, signal, undefined, requestContext),
+      steps: async which => {
+        const list = hooks[which]
+        if (!Array.isArray(list) || list.length === 0) return undefined
+        return runSteps({ ...target, steps: list }, signal, requestContext)
+      },
+      aborted: () => Boolean(signal?.aborted) || control.state() !== 'running',
+      now: () => Date.now(),
+      ...(undoKey ? {
+        undo: async (count: number) => {
+          for (let done = 0; done < count; done += 25) {
+            await runSteps({ ...target, steps: Array.from({ length: Math.min(25, count - done) }, () => ({ tool: 'key', args: { text: undoKey } })) }, signal, requestContext)
+          }
+        },
+      } : {}),
+      ...(guard?.measure && typeof guard.measure === 'object' ? {
+        guard: async () => {
+          const hook = Array.isArray(guard.before) && guard.before.length ? await runSteps({ ...target, steps: guard.before }, signal, requestContext) : undefined
+          if (hook?.isError) return undefined
+          const measured = await dispatchChecked('measure_capture', { ...target, ...(guard.measure as Record<string, unknown>) }, signal, undefined, requestContext)
+          let value: unknown = measured.structuredContent
+          for (const key of String(guard.value ?? 'roughness').split('.').filter(Boolean)) value = value !== null && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined
+          return typeof value === 'number' ? value : undefined
+        },
+      } : {}),
+    })
+    return {
+      content: [{ type: 'text', text: JSON.stringify(outcome.payload) }], structuredContent: outcome.payload,
+      ...(outcome.isError ? { isError: true } : { contract: { effect: 'changed' as Effect } }),
+    }
   }
 
   // ── run_steps (7.7.0, K2) ─────────────────────────────────────────────────
@@ -1160,6 +1320,7 @@ export function createSession(opts: SessionOptions = {}): Session {
           for (const key of ['coordinate', 'start_coordinate', 'path']) {
             if (step.args[key] !== undefined) step.args[key] = shiftPoints(step.args[key], offset[0], offset[1])
           }
+          if (step.tool === 'mouse_strokes' && Array.isArray(step.args.strokes)) step.args.strokes = shiftStrokes(step.args.strokes, offset[0], offset[1])
         }
       }
     }
@@ -1190,6 +1351,15 @@ export function createSession(opts: SessionOptions = {}): Session {
       const checkTarget = expectTarget(batchTarget, step.args)
       const region = Array.isArray(step.expect?.region) && step.expect.region.length === 4 ? step.expect.region as number[] : undefined
       const beforeHash = typeof step.expect?.changed === 'boolean' ? await hashWindow(windowFor(checkTarget)?.windowId, region, signal) : undefined
+      // 8.0: a later click_text {appeared} reads what this step makes appear: note the window before it.
+      if (MUTATING_TOOLS.has(step.tool) && planned[index + 1]?.tool === 'click_text' && planned[index + 1].args.appeared === true) {
+        const window = windowFor(expectTarget(batchTarget, planned[index + 1].args))
+        const key = await startChangeWatch(window?.windowId, signal)
+        if (window && key) appearBaseline.set(window.windowId, key)
+      }
+      // 8.0: with `within`, also note the window so the check can say where it changed.
+      const changeKey = step.expect?.changed === true && Array.isArray(step.expect.within)
+        ? await startChangeWatch(windowFor(checkTarget)?.windowId, signal) : undefined
       const stepStarted = Date.now()
       const seqBefore = journal.lastSeq
       const result = await dispatch(step.tool, step.args, signal, undefined, requestContext)
@@ -1205,8 +1375,11 @@ export function createSession(opts: SessionOptions = {}): Session {
       records.push(record)
       if (result.isError) { failed = { index, result }; break }
       if (step.expect) {
-        const missed = await unmetExpect(step.expect, checkTarget, beforeHash, region, signal)
+        const seenChange: { change?: Record<string, unknown>; measured?: unknown } = {}
+        const missed = await unmetExpect(step.expect, checkTarget, beforeHash, region, signal, changeKey, seenChange)
         record.expect = missed ? 'unmet' : 'met'
+        if (seenChange.change) record.change = seenChange.change
+        if (seenChange.measured !== undefined) record.measured = seenChange.measured
         // An authored check that held is what a replay of this step should check: export_steps keeps it (T8).
         if (!missed && journal.lastSeq > seqBefore) journal.annotate(journal.lastSeq, { expect: step.expect })
         if (missed && step.expect.soft === true) {
@@ -1283,6 +1456,21 @@ export function createSession(opts: SessionOptions = {}): Session {
     return value.map(point => shiftPoints(point, dx, dy))
   }
 
+  /** 8.0: mouse_strokes shapes moved with the window (paths, curves, an arc's centre, a hatch's rectangle). */
+  function shiftStrokes(strokes: unknown[], dx: number, dy: number): unknown[] {
+    return strokes.map(entry => {
+      if (!entry || typeof entry !== 'object') return entry
+      const stroke = { ...(entry as Record<string, unknown>) }
+      for (const key of ['path', 'curve']) if (stroke[key] !== undefined) stroke[key] = shiftPoints(stroke[key], dx, dy)
+      if (stroke.arc && typeof stroke.arc === 'object') stroke.arc = { ...(stroke.arc as Record<string, unknown>), center: shiftPoints((stroke.arc as Record<string, unknown>).center, dx, dy) }
+      if (stroke.hatch && typeof stroke.hatch === 'object') {
+        const hatch = stroke.hatch as Record<string, unknown>
+        if (Array.isArray(hatch.rect) && hatch.rect.length === 4) stroke.hatch = { ...hatch, rect: [(hatch.rect[0] as number) + dx, (hatch.rect[1] as number) + dy, hatch.rect[2], hatch.rect[3]] }
+      }
+      return stroke
+    })
+  }
+
   /** Where a step's expect is checked: the step's own target, else the batch's. */
   function expectTarget(batchTarget: Record<string, unknown>, stepArgs: Record<string, unknown>): Record<string, unknown> {
     const own: Record<string, unknown> = {}
@@ -1297,7 +1485,7 @@ export function createSession(opts: SessionOptions = {}): Session {
    */
   async function unmetExpect(
     expect: Record<string, unknown>, target: Record<string, unknown>, beforeHash: string | undefined,
-    region: number[] | undefined, signal?: AbortSignal,
+    region: number[] | undefined, signal?: AbortSignal, changeKey?: string, seen: { change?: Record<string, unknown>; measured?: unknown } = {},
   ): Promise<Record<string, unknown> | undefined> {
     const timeout = typeof expect.timeout_ms === 'number' ? Math.min(30_000, Math.max(0, expect.timeout_ms)) : undefined
     const gone = expect.gone === true
@@ -1314,11 +1502,39 @@ export function createSession(opts: SessionOptions = {}): Session {
           await sleep(100)
         }
         if (!after || after === beforeHash) return { saw: { changed: false }, message: `Nothing changed in the ${region ? 'region' : 'window'} within ${wait} ms.` }
+        // 8.0: where it changed. `within` [x, y, w, h] (window points) must hold a change; `only` forbids one elsewhere.
+        if (Array.isArray(expect.within) && expect.within.length === 4) {
+          const window = windowFor(target)
+          const change = changeKey && window ? await readChangeWatch(window.windowId, changeKey, { x: 0, y: 0, width: window.bounds.width, height: window.bounds.height }, signal) : undefined
+          if (!change) return { saw: { changed: true, change: null }, message: 'The window changed, but where could not be read here (expect.within needs the macOS capture helper).' }
+          seen.change = change
+          const [wx, wy, ww, wh] = expect.within as number[]
+          const boxes = ((change.boxes as Array<{ box: number[] }> | undefined) ?? []).map(entry => entry.box)
+          const overlaps = (b: number[]) => b[0] < wx + ww && b[0] + b[2] > wx && b[1] < wy + wh && b[1] + b[3] > wy
+          // a thumbnail cell is about a hundredth of the window wide: allow that much around the box
+          const slack = Math.max(8, window!.bounds.width / 80)
+          const inside = (b: number[]) => b[0] >= wx - slack && b[1] >= wy - slack && b[0] + b[2] <= wx + ww + slack && b[1] + b[3] <= wy + wh + slack
+          if (!boxes.some(overlaps)) return { saw: { changed: true, change }, message: 'The window changed, but not inside the expected box.' }
+          if (expect.only === true && !boxes.every(inside)) return { saw: { changed: true, change }, message: 'Something changed outside the expected box as well.' }
+        }
       } else {
         await sleep(wait)
         after = await hashWindow(windowId, region, signal)
         if (after && after !== beforeHash) return { saw: { changed: true }, message: `The ${region ? 'region' : 'window'} changed; this step was expected to leave it as it was.` }
       }
+    }
+    // 8.0 (group strokes): a number read by measure_capture, at most `below` or at least `above`.
+    if (expect.measure && typeof expect.measure === 'object') {
+      if (!callable('measure_capture')) return { saw: { measure: null }, message: 'expect.measure needs the strokes group and the macOS capture helper.' }
+      const measured = await dispatchChecked('measure_capture', { ...target, ...(expect.measure as Record<string, unknown>) }, signal)
+      if (measured.isError) return { saw: { measure: measured.structuredContent ?? null }, message: 'The measure failed.' }
+      const path = typeof expect.value === 'string' ? expect.value : ''
+      let value: unknown = measured.structuredContent
+      for (const key of path.split('.').filter(Boolean)) value = value !== null && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined
+      seen.measured = typeof value === 'number' ? value : null
+      if (typeof value !== 'number') return { saw: { value: null }, message: `The measure has no number at "${path}".` }
+      if (typeof expect.below === 'number' && value > expect.below) return { saw: { value }, message: `${path} is ${value}; expected at most ${expect.below}.` }
+      if (typeof expect.above === 'number' && value < expect.above) return { saw: { value }, message: `${path} is ${value}; expected at least ${expect.above}.` }
     }
     if (expect.window && typeof expect.window === 'object') {
       const wanted = expect.window as Record<string, unknown>
@@ -1396,6 +1612,7 @@ export function createSession(opts: SessionOptions = {}): Session {
     retain: () => { references++; let released = false; return () => { if (!released) { released = true; references--; dispose() } } },
     getLastScreenshot: () => screenshotHandler.lastScreenshot(),
     live: liveWatcher,
+    blender: blenderBridge,
   }
 }
 

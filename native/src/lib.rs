@@ -16,6 +16,7 @@ mod linux_ei;
 mod linux_tools;
 mod mouse;
 mod overlay;
+mod pen;
 mod permissions;
 mod screenshot;
 mod session_state;

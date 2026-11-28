@@ -111,6 +111,27 @@ requires_approval = false
 credential_bindings = []
 
 [[tools]]
+name = "mouse_strokes"
+description = "Opt-in (strokes): up to 200 brush strokes in one call, as paths, curves, arcs or hatches, with a pen pressure profile"
+risk_class = "internal_write"
+requires_approval = false
+credential_bindings = []
+
+[[tools]]
+name = "measure_capture"
+description = "Opt-in (strokes): read a window into numbers: a shape's outline, depth from a grey depth view, the shape against a target image, or what changed"
+risk_class = "read_only"
+requires_approval = false
+credential_bindings = []
+
+[[tools]]
+name = "stroke_loop"
+description = "Opt-in (strokes), experimental: stroke, measure and correct in the server until a shape is within tolerance of its target"
+risk_class = "internal_write"
+requires_approval = false
+credential_bindings = []
+
+[[tools]]
 name = "cursor_position"
 description = "Cursor Position"
 risk_class = "read_only"

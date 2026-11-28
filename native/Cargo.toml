@@ -78,6 +78,9 @@ windows = { version = "0.58", features = [
     "Win32_System_RemoteDesktop",
     "Win32_System_StationsAndDesktops",
     "Win32_System_Power",
+    # 8.0: the synthetic pen's structures (POINTER_TYPE_INFO, POINTER_PEN_INFO); its functions are looked up at run time
+    "Win32_UI_Controls",
+    "Win32_UI_Input_Pointer",
 ] }
 
 [build-dependencies]

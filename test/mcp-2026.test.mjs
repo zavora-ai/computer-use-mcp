@@ -75,7 +75,7 @@ test('2026 discover is stateless and advertises only implemented extensions', as
 
     const listed = await modernRequest(handler, 'tools/list')
     // v7.6 R7: tools that do not exist on this platform are not registered
-    assert.equal(listed.body.result.tools.length, Object.values(TOOL_CATALOG).filter(meta => !meta.platforms || meta.platforms.includes(process.platform)).length)
+    assert.equal(listed.body.result.tools.length, Object.values(TOOL_CATALOG).filter(meta => !meta.group && (!meta.platforms || meta.platforms.includes(process.platform))).length)
     for (const tool of listed.body.result.tools) {
       assert.equal(typeof tool.title, 'string')
       for (const hint of ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint']) {

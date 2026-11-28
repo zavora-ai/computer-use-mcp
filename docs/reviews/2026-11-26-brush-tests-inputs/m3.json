@@ -1,0 +1,68 @@
+{
+ "R": 0.11117287381878815,
+ "ppu": 179.9000000000001,
+ "set": {
+  "name": "Draw",
+  "size": 40,
+  "unprojected_size": 0.222222238779068,
+  "strength": 0.5,
+  "unit": "VIEW",
+  "spacing": 10,
+  "atten": true,
+  "preset": "SMOOTH",
+  "pressure_strength": true,
+  "hardness": 0,
+  "auto_smooth": 0,
+  "stroke": "SPACE",
+  "scene_spacing": "VIEW",
+  "unified_size": true,
+  "unified_strength": false
+ },
+ "ups": {
+  "size": 40,
+  "unprojected_size": 0.23199999332427979,
+  "unit": "VIEW",
+  "unified_size": false,
+  "strength": 0.5,
+  "unified_strength": false
+ },
+ "rect": [
+  -0.17,
+  0.17,
+  -0.15,
+  0.15
+ ],
+ "long": {
+  "n": 776,
+  "mean": 0.02453168489397515,
+  "sd": 0.0009946147613122823,
+  "resid_rms": 0.0009844273416018381,
+  "resid_p2v": 0.003137565714398975,
+  "ripple_along_x": 0.00006246828435307986,
+  "ripple_along_z": 0.0009097157546693076,
+  "strokes": 5,
+  "ms": 2321
+ },
+ "dab_one_pass": {
+  "n": 776,
+  "mean": 0.02028415778895031,
+  "sd": 0.0008474365036528498,
+  "resid_rms": 0.0008432917818835111,
+  "resid_p2v": 0.0030786511415576527,
+  "ripple_along_x": 0.00020311193052923446,
+  "ripple_along_z": 0.0007585026210200536,
+  "ms": 3906
+ },
+ "passes": 1,
+ "dabs": {
+  "n": 776,
+  "mean": 0.020284157794050735,
+  "sd": 0.0008474365055429644,
+  "resid_rms": 0.0008432917842304827,
+  "resid_p2v": 0.00307865116046479,
+  "ripple_along_x": 0.00020311193258595178,
+  "ripple_along_z": 0.0007585026238855192,
+  "strokes": 30,
+  "ms": 3909
+ }
+}

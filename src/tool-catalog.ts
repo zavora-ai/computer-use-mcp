@@ -36,7 +36,15 @@ export interface ToolMeta {
    * aliases are callable in every profile (7.6 promised it) but listed only in `full`, which pays for run_steps.
    */
   listedFrom?: ProfileName
+  /**
+   * 8.0: an opt-in group. A tool in a group is neither listed nor callable until a host turns the group on
+   * (`strokes: true`, `COMPUTER_USE_STROKES=true`), so it never counts against a profile's list.
+   */
+  group?: ToolGroup
 }
+
+/** 8.0: `strokes` is brush work: many strokes in one call, measuring a capture, and a loop over both. */
+export type ToolGroup = 'strokes'
 
 export interface McpToolAnnotations {
   readOnlyHint: boolean
@@ -110,8 +118,14 @@ export function parseProfile(raw: string | undefined | null): ProfileName {
 }
 
 /** Whether a tool exists on a platform (v7.6 R7). */
-export function toolAvailableOn(meta: ToolMeta, platform: NodeJS.Platform): boolean {
+export function toolAvailableOn(meta: ToolMeta, platform: NodeJS.Platform, groups: readonly string[] = []): boolean {
+  if (meta.group && !groups.includes(meta.group)) return false
   return !meta.platforms || meta.platforms.includes(platform)
+}
+
+/** 8.0: the opt-in groups an environment turns on. */
+export function groupsFromEnv(env: NodeJS.ProcessEnv = process.env): ToolGroup[] {
+  return env.COMPUTER_USE_STROKES === 'true' ? ['strokes'] : []
 }
 
 // Shorthand factories
@@ -178,6 +192,11 @@ export const TOOL_CATALOG: Record<string, ToolMeta> = {
   mouse_move: CG_MUT('core'),
   left_click_drag: CG_MUT('ax'),
   mouse_drag: CG_MUT('ax'),
+  // 8.0, opt-in group `strokes` (from the Blender sculpting runs): many strokes in one call, a capture read into
+  // numbers, and a stroke-measure-correct loop that runs here with no model turn inside it.
+  mouse_strokes: CG_MUT('desktop'),
+  measure_capture: NONE_READ('desktop', { idempotentHint: false }),
+  stroke_loop: CG_MUT('desktop'),
   cursor_position: NONE_READ('core'),
   left_mouse_down: CG_MUT('ax'),
   left_mouse_up: CG_MUT('ax'),
@@ -252,8 +271,8 @@ export const TOOL_CATALOG: Record<string, ToolMeta> = {
 const TOOL_JOBS: Record<ToolJob, readonly string[]> = {
   meta: ['doctor', 'policy_status', 'get_tool_guide', 'get_tool_metadata', 'get_app_capabilities', 'discover_applications', 'set_target', 'get_target', 'control_status', 'export_steps', 'hand_off', 'ask_person'],
   observe: ['screenshot', 'zoom', 'snapshot', 'read_window_text', 'list_windows', 'get_window', 'get_cursor_window', 'get_frontmost_app',
-    'list_running_apps', 'get_display_size', 'list_displays', 'cursor_position', 'read_clipboard', 'wait', 'wait_for_window', 'wait_for_text', 'wait_for_stable'],
-  act: ['click', 'left_click', 'right_click', 'middle_click', 'double_click', 'triple_click', 'run_steps', 'click_text', 'mouse_move', 'left_click_drag', 'mouse_drag',
+    'list_running_apps', 'get_display_size', 'list_displays', 'cursor_position', 'read_clipboard', 'wait', 'wait_for_window', 'wait_for_text', 'wait_for_stable', 'measure_capture'],
+  act: ['click', 'left_click', 'right_click', 'middle_click', 'double_click', 'triple_click', 'run_steps', 'click_text', 'mouse_move', 'left_click_drag', 'mouse_drag', 'mouse_strokes', 'stroke_loop',
     'left_mouse_down', 'left_mouse_up', 'scroll', 'type', 'key', 'hold_key', 'write_clipboard', 'agent_pointer', 'openai_computer', 'multi_select', 'multi_edit',
     'open_application', 'hide_app', 'unhide_app', 'activate_app', 'activate_window', 'resize_window'],
   semantic: ['get_ui_tree', 'get_focused_element', 'find_element', 'click_element', 'set_value', 'press_button', 'select_menu_item', 'fill_form', 'list_menu_bar'],
@@ -270,6 +289,8 @@ const TOOL_PLATFORMS: Record<string, readonly NodeJS.Platform[]> = {
   click_text: ['darwin'],
   wait_for_text: ['darwin'],
   wait_for_stable: ['darwin'],
+  measure_capture: ['darwin'],
+  stroke_loop: ['darwin'],
   list_spaces: ['darwin', 'win32'],
   get_active_space: ['darwin', 'win32'],
   create_agent_space: ['darwin', 'win32'],
@@ -283,6 +304,13 @@ for (const [job, names] of Object.entries(TOOL_JOBS) as [ToolJob, readonly strin
     if (!meta) throw new Error(`TOOL_JOBS names unknown tool ${name}`)
     meta.job = job
   }
+}
+/** 8.0: the opt-in groups. */
+const TOOL_GROUPS: Record<string, ToolGroup> = { mouse_strokes: 'strokes', measure_capture: 'strokes', stroke_loop: 'strokes' }
+for (const [name, group] of Object.entries(TOOL_GROUPS)) {
+  const meta = TOOL_CATALOG[name]
+  if (!meta) throw new Error(`TOOL_GROUPS names unknown tool ${name}`)
+  meta.group = group
 }
 for (const [name, platforms] of Object.entries(TOOL_PLATFORMS)) {
   const meta = TOOL_CATALOG[name]
@@ -301,10 +329,10 @@ for (const [name, platforms] of Object.entries(TOOL_PLATFORMS)) {
  */
 export const RUN_STEP_TOOLS = [
   'click', 'left_click', 'right_click', 'middle_click', 'double_click', 'triple_click',
-  'type', 'key', 'hold_key', 'scroll', 'mouse_move', 'mouse_drag', 'left_click_drag', 'click_text',
+  'type', 'key', 'hold_key', 'scroll', 'mouse_move', 'mouse_drag', 'mouse_strokes', 'left_click_drag', 'click_text',
   'click_element', 'set_value', 'press_button', 'select_menu_item', 'fill_form',
   'activate_app', 'activate_window', 'write_clipboard',
-  'wait', 'wait_for_window', 'wait_for_text', 'wait_for_stable',
+  'wait', 'wait_for_window', 'wait_for_text', 'wait_for_stable', 'measure_capture',
 ] as const
 
 /** Tools that acquire the session lock (derived from catalog mutates flag). */

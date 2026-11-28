@@ -6,7 +6,7 @@ sections directly under this note say what has changed since.*
 ## Current surface (7.7.0)
 
 The tool list is what a model sees first, and 7.6 changed it. The default profile is `desktop` (core plus the OCR and wait
-tools, `agent_pointer` and, since 7.7, `run_steps`): on macOS 40 tools and 49,224 bytes on the wire (about 12k tokens),
+tools, `agent_pointer` and, since 7.7, `run_steps`): on macOS 40 tools and 49,489 bytes on the wire (about 12k tokens),
 against 73 tools and 112,727 bytes for the default list before 7.6; `COMPUTER_USE_PROFILE=full` lists 81 tools and 88,349
 bytes. 7.7 lists the five click aliases only in `full` (they stay callable everywhere). A tool that does not exist
 on the running platform is neither listed nor callable. There is one `click {button, count}` (the five older click names

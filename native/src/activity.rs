@@ -295,7 +295,11 @@ fn linux_x11_device_is_physical(name: &str, device_use: i32) -> bool {
     // injected-versus-physical attribution.
     let slave = device_use == 3 || device_use == 4; // XISlavePointer/Keyboard
     let normalized = name.to_ascii_lowercase();
-    slave && !normalized.contains("xtest") && !normalized.contains("virtual core")
+    // 8.0: the agent's own pen is a uinput tablet this process names (pen.rs); its strokes are not the person's.
+    slave
+        && !normalized.contains("xtest")
+        && !normalized.contains("virtual core")
+        && !normalized.contains(crate::pen::DEVICE_NAME_MARK)
 }
 
 #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
@@ -589,7 +593,10 @@ mod windows_monitor {
     unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         if code == HC_ACTION as i32 {
             let event = &*(lparam.0 as *const MSLLHOOKSTRUCT);
-            if super::windows_flags_are_physical(event.flags, LLMHF_INJECTED) {
+            // 8.0: mouse events Windows promotes from a pen carry the pen's signature. While the agent's synthetic pen
+            // is drawing they are its own stroke, whether or not Windows marks them injected.
+            let own_pen = crate::pen::promoted_from_pointer(event.dwExtraInfo) && crate::pen::recently_injected();
+            if super::windows_flags_are_physical(event.flags, LLMHF_INJECTED) && !own_pen {
                 let mut counts = true;
                 if wparam.0 == WM_MOUSEMOVE {
                     let packed = ((event.pt.x as u32 as u64) << 32) | event.pt.y as u32 as u64;
@@ -793,6 +800,10 @@ mod tests {
             3
         ));
         assert!(!linux_x11_device_is_physical("Virtual core pointer", 1));
+        // 8.0: the agent's own uinput pen, under the names the X libinput driver gives its tools.
+        assert!(!linux_x11_device_is_physical(crate::pen::DEVICE_NAME, 3));
+        assert!(!linux_x11_device_is_physical("computer-use-mcp pen Pen (0)", 3));
+        assert!(linux_x11_device_is_physical("Wacom Intuos Pro M Pen stylus", 3));
         assert!(!linux_x11_device_is_physical("Some floating device", 5));
     }
 

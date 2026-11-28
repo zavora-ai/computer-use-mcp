@@ -63,6 +63,8 @@ export interface ToolRegistryOptions {
   activeProfile?: ProfileName
   /** v7.6 R7: the platform whose tools are registered (default: this process's). A tool not for it is neither listed nor callable. */
   platform?: NodeJS.Platform
+  /** 8.0: the opt-in tool groups that are on (`strokes`). */
+  groups?: readonly string[]
   /** v7.6 R7: advertise `approval_token` in every mutating tool's schema as before 7.6 (default false: the token is accepted in `_meta` and as an undeclared argument). */
   advertiseApprovalToken?: boolean
   /** v7.6 R7: send all seven `computer-use/*` fields in each tool's `_meta` (default false: focusRequired and mutates only). */
@@ -366,7 +368,7 @@ export class ToolRegistry {
       const meta = definition.meta
       // v7.6 R7: a tool that doesn't exist on this platform is not registered at all (it used to be listed and fail
       // with platform_unsupported at call time).
-      if (!toolAvailableOn(meta, platform)) continue
+      if (!toolAvailableOn(meta, platform, this.#options.groups ?? [])) continue
       if (!this.#withinMaximum(definition)) continue
 
       this.#registeredMeta.set(definition.name, meta)

@@ -1,0 +1,117 @@
+{
+ "outline": {
+  "ok": true,
+  "detail": {
+   "circle": {
+    "centre": [
+     575.4,
+     462.9
+    ],
+    "radius": 289.9,
+    "residual": 0.1
+   },
+   "ms": 1054
+  }
+ },
+ "one stroke moved the edge, and the change is at the two edges (mirror)": {
+  "ok": true,
+  "detail": {
+   "ran": 1,
+   "width_before": 579,
+   "width_after": 629,
+   "boxes": [
+    {
+     "box": [
+      840,
+      351.2,
+      70,
+      210.7
+     ],
+     "area": 0.0029
+    },
+    {
+     "box": [
+      210,
+      351.2,
+      140,
+      210.7
+     ],
+     "area": 0.0027
+    },
+    {
+     "box": [
+      0,
+      0,
+      280,
+      70.2
+     ],
+     "area": 0.0009
+    }
+   ]
+  }
+ },
+ "stroke_loop reached the target outline": {
+  "ok": true,
+  "detail": {
+   "start": {
+    "max": 26,
+    "rms": 15.4067
+   },
+   "final": {
+    "max": 3,
+    "rms": 1.1537
+   },
+   "rounds": 3,
+   "strokes": 14,
+   "loop_ms": 3662,
+   "wall_ms": 3936,
+   "overlap": 0.9941,
+   "gaps_max": 3
+  }
+ },
+ "a stroke step checked on where it changed, then on a measured radius": {
+  "ok": true,
+  "detail": {
+   "change": {
+    "changed": true,
+    "area": 0.0018,
+    "strength": 0.092,
+    "box": [
+     533.8,
+     412.7,
+     612.5,
+     456.6
+    ],
+    "boxes": [
+     {
+      "box": [
+       490,
+       351.2,
+       140,
+       140.5
+      ],
+      "area": 0.0016
+     },
+     {
+      "box": [
+       1050,
+       772.6,
+       140,
+       140.5
+      ],
+      "area": 0.0002
+     }
+    ]
+   },
+   "measured": 289.9
+  }
+ },
+ "depth view through measure_capture agrees with the mesh on a dent": {
+  "ok": true,
+  "detail": {
+   "screen_m": 0.0638,
+   "mesh_m": 0.0643,
+   "unit": "calibrated"
+  }
+ }
+}

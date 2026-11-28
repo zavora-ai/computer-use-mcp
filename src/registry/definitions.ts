@@ -47,7 +47,11 @@ export const ALIAS_TARGETING_ARGS = ['target_app', 'target_window_id', 'target_t
 const PROVIDERS = ['anthropic', 'openai', 'openai-low', 'gemini', 'llama', 'grok', 'mistral', 'qwen', 'nova', 'deepseek-vl', 'deepseek-flash', 'phi', 'auto'] as const
 
 /** Complete v7 compatibility surface, defined independently of MCP transport setup. */
-export function defineV7Tools(registry: Pick<ToolRegistry, 'define' | 'getMeta'>): void {
+export function defineV7Tools(registry: Pick<ToolRegistry, 'define' | 'getMeta'>, options: { groups?: readonly string[] } = {}): void {
+  // 8.0: a step may be a tool of an opt-in group only where the group is on (the enum is what a model reads).
+  const groups = options.groups ?? []
+  const stepTools = RUN_STEP_TOOLS.filter(name => { const group = TOOL_CATALOG[name]?.group; return !group || groups.includes(group) }) as unknown as typeof RUN_STEP_TOOLS
+  const measuredExpect = groups.includes('strokes')
   const openAiActionSchema = z.object({
     type: z.string().optional().describe('OpenAI computer action type, e.g. click, double_click, scroll, type, wait, keypress, drag, move, screenshot'),
     action: z.string().optional().describe('Alias for type'),
@@ -156,7 +160,7 @@ export function defineV7Tools(registry: Pick<ToolRegistry, 'define' | 'getMeta'>
   const alias = { undeclaredArgs: ALIAS_TARGETING_ARGS }
   tool('run_steps', 'Several actions in one call, in order. Every step is checked before any runs, the target is focused once, and the batch stops at the first failing step or unmet expect (the rest not run). For a known sequence, or a replay of export_steps.', {
     steps: z.array(z.object({
-      tool: z.enum(RUN_STEP_TOOLS),
+      tool: z.enum(stepTools),
       args: z.record(z.string(), z.unknown()).optional().describe('The tool\'s own arguments.'),
       // 8.0 (P2-11): what must hold after the step, or the batch stops there.
       expect: z.object({
@@ -166,8 +170,18 @@ export function defineV7Tools(registry: Pick<ToolRegistry, 'define' | 'getMeta'>
         window: z.object({ kind: z.string().optional(), title: z.string().optional() }).optional(),
         gone: z.boolean().optional(),
         region: numArray(4).optional(),
+        // 8.0: with changed, the change must be inside this box [x, y, w, h] (window points); only: and nowhere else.
+        within: numArray(4).optional(),
+        only: z.boolean().optional(),
         timeout_ms: z.number().int().optional(),
         soft: z.boolean().optional(),
+        // 8.0 (group strokes): a number read by measure_capture must be at most `below` or at least `above`.
+        ...(measuredExpect ? {
+          measure: z.record(z.string(), z.unknown()).optional().describe('measure_capture arguments.'),
+          value: z.string().optional().describe('Dotted path into the measure result, e.g. "gaps.max" or "target.overlap".'),
+          below: z.number().optional(),
+          above: z.number().optional(),
+        } : {}),
       }).optional().describe('Must hold after the step or the batch stops: changed (window, or region [x, y, w, h]); text (OCR) or window appears, or goes (gone). soft: report it and go on.'),
     })).min(1).max(30).describe('{tool, args, expect} each. A step with no target uses the batch target.'),
     target_app: targetAppParam,
@@ -236,8 +250,98 @@ export function defineV7Tools(registry: Pick<ToolRegistry, 'define' | 'getMeta'>
         key: z.string().describe('Key, e.g. "r".'),
       })).max(16).optional().describe('Keys pressed mid-drag with the button still down.'),
       pressure: z.union([z.number().min(0).max(1), z.array(z.number().min(0).max(1)).min(1).max(64)]).optional()
-        .describe('macOS: drag as a pen, 0-1; a list is spread evenly along the stroke ([0.2, 1, 0.2] tapers).'),
+        .describe('Drag as a pen, 0-1; a list is spread evenly along the stroke ([0.2, 1, 0.2] tapers).'),
     }), CG_MUT)
+  // 8.0, opt-in group `strokes` (COMPUTER_USE_STROKES=true): brush work.
+  const pressureParam = z.union([z.number().min(0).max(1), z.array(z.number().min(0).max(1)).min(1).max(64), z.enum(['taper', 'ramp_up', 'ramp_down'])]).optional()
+    .describe('A pen: 0-1, a list spread along the stroke, or a profile (taper rises and falls, ending light).')
+  const strokeSpec = z.object({
+    path: z.array(numArray(2)).min(2).max(400).optional().describe('Waypoints, screen points.'),
+    curve: z.array(numArray(2)).min(2).max(64).optional().describe('A smooth curve through these points.'),
+    arc: z.object({ center: numArray(2), radius: z.number().positive(), from: z.number(), to: z.number() }).optional().describe('Degrees, counterclockwise on screen.'),
+    hatch: z.object({ rect: numArray(4), gap: z.number().min(1), angle: z.union([z.literal(0), z.literal(90)]).optional() }).optional()
+      .describe('Parallel lines across rect [x, y, w, h], gap apart, alternating direction: 0 horizontal lines, 90 vertical.'),
+    repeat: z.number().int().min(1).max(20).optional().describe('Passes over the same stroke, alternating direction.'),
+    pressure: pressureParam,
+    modifiers: modifiersParam,
+    hold_keys: holdKeysParam,
+    button: z.enum(['left', 'middle', 'right']).optional(),
+    spacing: z.number().min(1).max(50).optional().describe('Pixels between motion events (default 4).'),
+  })
+  tool('mouse_strokes', 'Many strokes in one call, for brush work (sculpting, painting, sketching): up to 200 strokes, each a path, a curve through points, an arc, or a hatch of parallel lines, resampled at an even spacing, with an optional pen pressure profile. All of it is checked before anything moves; the target is focused once; a pause, a stop or the person taking over ends the batch with the button and keys released and the reply says how many strokes ran. Measure the result with measure_capture, not by eye.', withTargeting({
+    strokes: z.array(strokeSpec).min(1).max(200),
+    spacing: z.number().min(1).max(50).optional().describe('Default spacing for every stroke.'),
+    pressure: pressureParam,
+    modifiers: modifiersParam,
+    hold_keys: holdKeysParam,
+    button: z.enum(['left', 'middle', 'right']).optional(),
+    hover_ms: z.number().int().min(0).max(1000).optional().describe('Rest at each stroke\'s start before pressing (default 60).'),
+    point_ms: z.number().int().min(2).max(40).optional().describe('Time per motion event (default 8).'),
+  }), CG_MUT)
+  const measureArgs = {
+    target_app: z.string().optional().describe('App whose main window to measure'),
+    target_window_id: targetWindowIdParam,
+    target_title: targetTitleParam,
+    mode: z.enum(['outline', 'depth', 'compare', 'change', 'normals', 'surface']).optional().default('outline')
+      .describe('outline: the largest bright shape. depth: grey levels on a grid, through a calibration table. compare: the shape against a target image. change: what changed since the last change look. normals: a normal-coloured view decoded on a grid. surface: from that view, how sharply the surface turns (folds, lumps).'),
+    region: numArray(4).optional().describe('[x, y, width, height] in window points; omit for the whole window'),
+    threshold: z.number().int().min(1).max(254).optional().describe('Grey level that separates the shape from the background (default 127).'),
+    dark: z.boolean().optional().describe('The shape is darker than the background.'),
+    rays: z.number().int().min(0).max(720).optional().describe('How far the shape reaches along this many rays from origin (compare: default 72).'),
+    origin: numArray(2).optional().describe('Window point the rays start from (default: the shape\'s centre).'),
+    rows: z.number().min(1).optional().describe('Also return the shape\'s left and right edge every this many points down.'),
+    grid: z.object({ x0: z.number(), y0: z.number(), x1: z.number(), y1: z.number(), step: z.number().positive() }).optional().describe('depth, normals, surface: the grid, window points.'),
+    gradient: z.boolean().optional().describe('depth: also the slope per point, [d/dx, d/dy].'),
+    encoding: z.enum(['signed', 'unsigned']).optional().describe('normals: signed (colour = normal/2 + 0.5, the default) or unsigned (colour = normal).'),
+    fold_degrees: z.number().min(5).max(170).optional().describe('surface: a turn between neighbouring cells above this is a fold (default 50).'),
+    save_as: z.string().min(1).max(40).optional().describe('depth, normals: keep this grid under a name (a reference form shown in the same view).'),
+    against: z.string().min(1).max(40).optional().describe('depth, normals, surface: compare with a saved grid: the error per cell, overall and per region.'),
+    regions: z.array(z.object({ name: z.string().max(40), box: numArray(4) })).max(16).optional().describe('With against: named boxes [x, y, w, h] (window points) to report the error for.'),
+    scale: z.array(numArray(2)).min(2).max(512).optional().describe('depth: calibration pairs [grey, value]; values between are interpolated. Take them from a shape you know (a sphere of known size in the same view).'),
+    target: z.object({ image: z.string(), place: numArray(3) }).optional().describe('compare: a PNG or JPEG mask (white shape on black) and where it sits: target pixel (u, v) is window point (scale*u + x, scale*v + y) for place [scale, x, y].'),
+    key: z.string().max(40).optional().describe('change: a name, when several changes are followed at once.'),
+    hold: z.boolean().optional().describe('change: compare with the first look again next time, not with this one.'),
+  }
+  tool('measure_capture', 'macOS. Read a window into numbers, with no model looking at it: the outline of the largest shape (box, centre, fitted circle, reach along rays, edges per row), grey levels on a grid mapped to depth through a calibration table, the shape against a target image (overlap, and where it falls short or goes beyond), or what changed since the last look (separate boxes, share and strength). Window points; screen point = screen_origin + point. Park the pointer off the shape first: a brush ring under it is measured too. Activates nothing.', measureArgs, NONE_READ)
+  const loopStroke = z.object({
+    kind: z.enum(['drag', 'dab']).describe('drag: press at the place and drag along the error\'s direction by error/gain (a grab). dab: short strokes at the place, error/gain passes (a build-up or a dig).'),
+    length: z.number().min(2).max(600).optional().describe('dab: stroke length in points (default 12).'),
+    direction: z.union([z.literal(0), z.literal(90)]).optional().describe('dab: 0 horizontal, 90 vertical (with footprint: the direction of the rows).'),
+    offset: numArray(2).optional().describe('dab: move the stroke\'s start from the place by this [dx, dy].'),
+    modifiers: modifiersParam,
+    hold_keys: holdKeysParam,
+    pressure: pressureParam,
+    gain: z.number().positive().optional().describe('drag: movement per point of drag. dab: change per pass. From a test stroke; corrected as the loop measures.'),
+    footprint: z.number().positive().optional().describe('dab, depth: the width of one long stroke\'s mark at half its height, points (from a test stroke; Blender\'s Draw: about 0.86 of the brush radius). With it the field is covered in rows of long strokes, passes stacked where more is needed.'),
+    spacing: z.number().positive().optional().describe('dab with footprint: distance between rows, points (default half the footprint). In Blender, rows a brush radius apart left grooves; half a radius apart left the surface smooth.'),
+    pen: z.boolean().optional().describe('dab with footprint: draw the rows as a pen, each place at the share of a pass it needs, so passes need not be whole (Draw rises in proportion to pressure). The gain is a pass at full pressure; pressure is then ignored.'),
+  })
+  tool('stroke_loop', 'macOS, experimental. Stroke, measure, correct, here in the server with no model turn inside: each round measures the window, picks the places furthest from the target (a depth field with a brush footprint: covers it in rows half a footprint apart), makes strokes sized from the gain at about 60% of what is needed, and measures again, until the error is under tolerance or the rounds run out. Errors come from measure_capture: gaps (compare, along rays: the outline), rows (compare, the left or right edge per row: a profile) or depth (a grid against target_values). Keys and waits can run before each measure and before each round of strokes (to switch views and park the pointer). Check the surface with a capture afterwards: a matching outline is not a matching form.', withTargeting({
+    measure: z.object(measureArgs).describe('What to measure each round (measure_capture arguments).'),
+    error: z.enum(['gaps', 'rows_left', 'rows_right', 'depth']),
+    target_values: z.array(z.array(z.number().nullable())).optional().describe('depth: the target on the same grid; null skips a cell.'),
+    target_field: z.string().max(40).optional().describe('depth: the target is a grid saved with measure_capture {save_as} (a reference form shown in the same view).'),
+    smooth: z.number().min(0).max(2000).optional().describe('Read the error at the scale of the brush: each place takes the weighted mean of the errors within this width (window points; about the brush\'s footprint). A wide brush then corrects the wide part of the miss and leaves the rest for a smaller one. Run wide first, then again without it.'),
+    undo_key: z.string().max(20).optional().describe('The app\'s undo key (e.g. "cmd+z"): a round that made the error worse is undone, once per stroke, and tried smaller. Without it the loop stops there.'),
+    guard: z.object({ measure: z.object(measureArgs), value: z.string().optional(), max: z.number().optional(), rise: z.number().optional(), before: z.array(z.object({ tool: z.enum(stepTools), args: z.record(z.string(), z.unknown()).optional() })).max(8).optional() }).optional()
+      .describe('A second number watched each round, e.g. measure {mode: "surface", grid} value "roughness": the round is undone and the loop stops when it passes max or rises by more than rise. before: steps to show the view it reads.'),
+    add: loopStroke.describe('Where the shape falls short of the target.'),
+    remove: loopStroke.optional().describe('Where it goes beyond (default: skipped).'),
+    tolerance: z.number().positive().describe('Stop when the largest error is at most this (points, or the calibrated unit).'),
+    max_rounds: z.number().int().min(1).max(40).optional().default(12),
+    per_round: z.number().int().min(1).max(12).optional().default(6).describe('Places worked per round. With footprint: a round makes at most per_round × max_passes presses, worst rows first (each press is one undo step).'),
+    min_gap: z.number().min(0).optional().describe('Least distance between two places in a round, points (default 30).'),
+    undershoot: z.number().min(0.2).max(1).optional().default(0.6),
+    max_drag: z.number().positive().optional().describe('drag: longest drag, points (default 80).'),
+    max_passes: z.number().int().min(1).max(8).optional().default(4),
+    inset: z.number().min(0).optional().describe('drag: start this far inside the edge (default 6).'),
+    half: z.enum(['all', 'right', 'left']).optional().describe('gaps: work one side only, for a mirrored subject.'),
+    y_range: numArray(2).optional().describe('rows: only rows between these window y values.'),
+    place: z.object({ x: z.number().optional(), y: z.number().optional(), dx: z.number().optional(), dy: z.number().optional() }).optional()
+      .describe('Where a stroke goes for an error found at (x, y), window points: fix x or y, or shift by dx, dy (strokes in another view than the measure).'),
+    before_measure: z.array(z.object({ tool: z.enum(stepTools), args: z.record(z.string(), z.unknown()).optional() })).max(8).optional().describe('Steps before each measure (a view key, parking the pointer, a wait).'),
+    before_strokes: z.array(z.object({ tool: z.enum(stepTools), args: z.record(z.string(), z.unknown()).optional() })).max(8).optional().describe('Steps before each round of strokes.'),
+  }), CG_MUT)
   tool('cursor_position', 'Get current cursor position', {}, NONE_READ)
   tool('left_mouse_down', 'Press left mouse button', withTargeting(coord), CG_MUT)
   tool('left_mouse_up', 'Release left mouse button', withTargeting(coord), CG_MUT)
@@ -440,7 +544,8 @@ export function defineV7Tools(registry: Pick<ToolRegistry, 'define' | 'getMeta'>
   tool('click_text', 'macOS. Find text in a window by OCR and click the centre of it. Returns what it matched. Subject to the user-active guard; delivery "pid" clicks without activating the app or moving the cursor.', {
     text: z.string().min(1).describe('Text to find'),
     match: z.enum(['exact', 'contains', 'regex']).optional().default('contains').describe('exact: the whole line; contains: a case-insensitive substring; regex: a case-insensitive JavaScript regular expression'),
-    nth: z.number().int().min(1).optional().default(1).describe('Which match, in reading order (1 = first)'),
+    nth: z.number().int().min(1).optional().describe('Which match, in reading order. Default: the first, or a line that is exactly the text.'),
+    appeared: z.boolean().optional().describe('In run_steps: only text that appeared since the step before (a menu just opened).'),
     button: z.enum(['left', 'right']).optional().default('left'),
     click_count: z.number().int().min(1).max(3).optional().default(1).describe('2 for a double-click'),
     ...ocrTarget,

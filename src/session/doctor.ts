@@ -55,8 +55,9 @@ export function accessibilityRemediation(darwinRelease: string = osRelease()): s
  * whose node_modules holds the previous platform package), and the tools that need them fail.
  */
 export function expectedNativeFunctions(platform: NodeJS.Platform): string[] {
-  const common = ['keyDown', 'keyUp', 'mousePress', 'mouseDragTo', 'mouseRelease']
-  return platform === 'darwin' ? [...common, 'mousePenEvent', 'mouseClickModified', 'mouseScrollModified'] : common
+  // 8.0: mousePenEvent on every platform (a synthetic pen on Windows, a uinput tablet on Linux); macOS had it in 7.8.1.
+  const common = ['keyDown', 'keyUp', 'mousePress', 'mouseDragTo', 'mouseRelease', 'mousePenEvent']
+  return platform === 'darwin' ? [...common, 'mouseClickModified', 'mouseScrollModified'] : common
 }
 
 export type DoctorStatus = 'pass' | 'warn' | 'fail' | 'skip'
@@ -109,6 +110,8 @@ export async function runDoctor(options: {
   osRelease?: string
   /** 8.0: which native addon loaded and whether it matches this package. */
   addon?: () => AddonInfo | undefined
+  /** 8.0 (experimental): the read-only Blender bridge. Supplied only when the option is on; absent, there is no line. */
+  blenderBridge?: () => Promise<{ status: DoctorStatus; summary: string; details?: Record<string, unknown>; remediation?: string[] }>
   /** v7.5: agent-desktop state — helper build, user-active guard, pid delivery records. */
   agentDesktop?: () => Promise<{
     helper?: { ok: boolean; path?: string; reason?: string; remediation?: string; sck?: boolean } | null
@@ -407,6 +410,14 @@ export async function runDoctor(options: {
       }
     } catch (error) {
       add({ id: 'agent_helper', status: 'warn', summary: failure(error) })
+    }
+  }
+
+  if (options.blenderBridge) {
+    try {
+      add({ id: 'blender_bridge', ...await options.blenderBridge() })
+    } catch (error) {
+      add({ id: 'blender_bridge', status: 'warn', summary: failure(error) })
     }
   }
 

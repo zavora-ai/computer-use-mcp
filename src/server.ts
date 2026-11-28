@@ -8,6 +8,7 @@ import { registerBrowserTools } from './browser-tools.js'
 import { DesktopBroker } from './desktop-broker.js'
 import { registerStrategy, UI_EXTENSION } from './strategy.js'
 import { registerLiveTools } from './live-tools.js'
+import { registerBlenderTools } from './blender-tools.js'
 import { registerRunConsole, type RunStore } from './agent-run.js'
 import { principalKey } from './authority.js'
 import { createHash, randomBytes } from 'node:crypto'
@@ -112,6 +113,15 @@ export interface ServerOptions extends SessionOptions {
    * `COMPUTER_USE_LIVE=true`). Opt-in, like the run console: watching is for a host that has a person in the loop.
    */
   live?: boolean
+  // `blender` (8.0, experimental) comes from SessionOptions: it lists the read-only Blender bridge tools
+  // (`blender_view`, `blender_locate`, `blender_measure`; default `COMPUTER_USE_BLENDER=true`).
+
+  /**
+   * 8.0: list the stroke tools, `mouse_strokes`, `measure_capture` and `stroke_loop` (default:
+   * `COMPUTER_USE_STROKES=true`). Opt-in, for brush work in apps that draw their own canvas; off, they are neither
+   * listed nor callable and cost nothing in the tool list.
+   */
+  strokes?: boolean
 
   /**
    * Desktop session to drive. Supply one to share a single session across the
@@ -167,6 +177,8 @@ function approvalScope(tool: string, args: Readonly<Record<string, unknown>>): s
 export function createComputerUseServer(opts: ServerOptions = {}): McpServer {
   const profile = parseProfile(opts.profile ?? process.env.COMPUTER_USE_PROFILE)
   const activeProfile = parseProfile(opts.activeProfile ?? process.env.COMPUTER_USE_ACTIVE_PROFILE ?? profile)
+  // 8.0: opt-in tool groups (brush work), off unless the host or the environment turns them on.
+  const groups: string[] = (opts.strokes ?? process.env.COMPUTER_USE_STROKES === 'true') ? ['strokes'] : []
   const structuredContent = opts.structuredContent
     ?? (process.env.COMPUTER_USE_STRUCTURED_CONTENT !== 'false')
   const legacyFocusTag = opts.legacyFocusTag
@@ -175,7 +187,7 @@ export function createComputerUseServer(opts: ServerOptions = {}): McpServer {
   const server = new McpServer(
     SERVER_INFO,
     {
-      instructions: buildInstructions(opts.platform ?? process.platform, activeProfile),
+      instructions: buildInstructions(opts.platform ?? process.platform, activeProfile, groups),
       capabilities: {
         logging: {},
         resources: { subscribe: true },
@@ -265,6 +277,9 @@ export function createComputerUseServer(opts: ServerOptions = {}): McpServer {
     ...(opts.authHandoff !== undefined ? { authHandoff: opts.authHandoff } : {}),
     ...(opts.pointerMotion !== undefined ? { pointerMotion: opts.pointerMotion } : {}),
     ...(opts.handOffPollMs !== undefined ? { handOffPollMs: opts.handOffPollMs } : {}),
+    ...(opts.keepAliveMs !== undefined ? { keepAliveMs: opts.keepAliveMs } : {}),
+    groups,
+    ...(opts.blender !== undefined ? { blender: opts.blender } : {}),
     // A host that shows its own pause and stop (or a test) drives the session's control state.
     ...(opts.operatorControl ? { operatorControl: opts.operatorControl } : {}),
   })
@@ -275,6 +290,7 @@ export function createComputerUseServer(opts: ServerOptions = {}): McpServer {
     structuredContent,
     legacyFocusTag,
     ...(opts.platform ? { platform: opts.platform } : {}),
+    groups,
     advertiseApprovalToken: opts.advertiseApprovalToken ?? (process.env.COMPUTER_USE_ADVERTISE_APPROVAL_TOKEN === 'true'),
     fullWireMeta: opts.fullWireMeta ?? (process.env.COMPUTER_USE_FULL_WIRE_META === 'true'),
     approvalTokenSchema: approvalTokenParam,
@@ -319,7 +335,7 @@ export function createComputerUseServer(opts: ServerOptions = {}): McpServer {
     },
   })
 
-  defineV7Tools(registry)
+  defineV7Tools(registry, { groups })
   registry.registerAll(server)
   const extensions = opts.desktopBroker ? registerStrategy(server, registry, opts.desktopBroker) : new Map()
   if (opts.browserBackend) for (const [name, execute] of registerBrowserTools(server, opts.browserBackend, registry)) extensions.set(name, execute)
@@ -345,6 +361,10 @@ export function createComputerUseServer(opts: ServerOptions = {}): McpServer {
   }
   if ((opts.live ?? process.env.COMPUTER_USE_LIVE === 'true') && session.live) {
     for (const [name, execute] of registerLiveTools(server, session.live)) extensions.set(name, execute)
+  }
+  // 8.0 (experimental): the read-only Blender bridge, opt-in like live share and outside the catalog.
+  if ((opts.blender ?? process.env.COMPUTER_USE_BLENDER === 'true') && session.blender) {
+    for (const [name, execute] of registerBlenderTools(server, session.blender)) extensions.set(name, execute)
   }
   ;(opts.taskManager ?? taskManager).install(server, registry, extensions)
   opts.onRegistry?.(registry)

@@ -36,7 +36,9 @@ function createMockNative() {
 test('catalog has 79 tools and MUTATING_TOOLS matches mutates flag', () => {
   const names = Object.keys(TOOL_CATALOG)
   // 73 in v7.5; v7.6 added click, set_target, get_target, wait_for_text and wait_for_stable
-  assert.equal(names.length, 83, `expected 83 tools (7.7.0 added run_steps, 8.0.0 export_steps, hand_off and ask_person), got ${names.length}`)
+  // 8.0 also added the opt-in group `strokes` (mouse_strokes, measure_capture, stroke_loop), listed only when it is on
+  assert.equal(names.length, 86, `expected 86 tools (7.7.0 added run_steps, 8.0.0 export_steps, hand_off, ask_person and the three stroke tools), got ${names.length}`)
+  assert.equal(names.filter(name => !TOOL_CATALOG[name].group).length, 83)
   for (const [name, meta] of Object.entries(TOOL_CATALOG)) {
     assert.equal(MUTATING_TOOLS.has(name), meta.mutates, `${name}: MUTATING_TOOLS vs mutates mismatch`)
   }

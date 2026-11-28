@@ -1,0 +1,28 @@
+{
+ "start": 0.1,
+ "depth": 1.2,
+ "rows": [
+  {
+   "passes_total": 2,
+   "dent_eye_m": 0.0349,
+   "dent_truth_m": 0.033,
+   "grid_max_diff_m": 0.0045,
+   "grid_mean_diff_m": 0.001
+  },
+  {
+   "passes_total": 4,
+   "dent_eye_m": 0.0638,
+   "dent_truth_m": 0.0635,
+   "grid_max_diff_m": 0.0087,
+   "grid_mean_diff_m": 0.0015
+  },
+  {
+   "passes_total": 6,
+   "dent_eye_m": 0.0936,
+   "dent_truth_m": 0.0929,
+   "grid_max_diff_m": 0.009,
+   "grid_mean_diff_m": 0.0017
+  }
+ ],
+ "seconds": 51.972
+}

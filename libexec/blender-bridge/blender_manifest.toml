@@ -1,0 +1,16 @@
+schema_version = "1.0.0"
+
+id = "computer_use_bridge"
+version = "0.1.0"
+name = "Computer Use Bridge"
+tagline = "Read-only answers about the view and the mesh for an agent"
+maintainer = "Zavora Technologies <james@zavora.ai>"
+type = "add-on"
+website = "https://github.com/zavora-ai/computer-use-mcp"
+tags = ["Development"]
+blender_version_min = "4.2.0"
+license = ["SPDX:MIT"]
+
+[permissions]
+network = "Listens on 127.0.0.1 for the local computer-use-mcp server"
+files = "Writes its port and token to a file in your home folder"

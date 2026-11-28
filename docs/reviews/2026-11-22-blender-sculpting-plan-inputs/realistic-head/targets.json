@@ -1,0 +1,30 @@
+{
+ "side": {
+  "top": 284,
+  "bottom": 876,
+  "left": 471,
+  "right": 881,
+  "widest": 390,
+  "widest_y": 529,
+  "widest_cx": 667.0,
+  "height": 592,
+  "m_per_px": 0.006883690048429932
+ },
+ "front": {
+  "top": 91,
+  "bottom": 796,
+  "left": 375,
+  "right": 809,
+  "widest": 434,
+  "widest_y": 355,
+  "widest_cx": 592.0,
+  "height": 705,
+  "cranium": [
+   414,
+   760
+  ],
+  "cx": 587.0,
+  "m_per_px": 0.005780346820809248
+ },
+ "height_m": 4.07514450867052
+}

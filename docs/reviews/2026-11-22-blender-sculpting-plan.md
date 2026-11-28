@@ -1,8 +1,16 @@
 # Sculpting by hand through computer use: the skill, the server, and a Blender bridge
 
-Status: a plan, 2026-11-22. Nothing here is built. It follows the first full run of "HOW TO SCULPT STYLIZED FACE"
+Status: a plan, 2026-11-22. The sphere test is done ([results](2026-11-22-sphere-test.md)): the method held, the
+screen alone was enough to measure outline and depth, and the bridge moves after the skill. The head test followed ([results](2026-11-22-head-test.md)).
+
+Built on 2026-11-23, uncommitted on `fix/blender-direct-input`, with tests and a live check in Blender: C1
+(`mouse_strokes`), C2 (`expect.within`, `change` on `verify`), C3 (`measure_capture`), C4 (the 100 pixel rule and
+brush-work guidance), C5 (`click_text {appeared}`), C6 (`ask_person` keep-alive) and C8 (`expect.measure` and
+`stroke_loop`, experimental), the three stroke tools as an opt-in group (`COMPUTER_USE_STROKES=true`). In progress in
+separate worktrees: C7 (pen pressure on Windows and Linux) and the read-only bridge. Not started: the
+`blender-sculpt` skill's instructions (its scripts exist), C9 (the agent's own display). It follows the first full run of "HOW TO SCULPT STYLIZED FACE"
 (maoly_studio, 35:14) through this server, and James's ask the same day: make manual sculpting efficient and accurate,
-because drawing with a brush is what other computer-use tools do not do.
+because strokes, pen pressure and a measured result are what other computer-use tools do not have. (The first wording here, "drawing with a brush is what other computer-use tools do not do", was wrong: agents paint in MS Paint, JS Paint and Clip Studio Paint through the mouse. What [the research review](2026-11-22-agent-sculpting-research.md) found nowhere else, as of 2026-11-23 and within what could be searched: pen pressure, a key pressed mid-drag, stroke shapes, and a measure of what changed, where and against a target.)
 
 ## Summary
 

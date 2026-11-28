@@ -4,7 +4,7 @@
 
 The next release is 8.0.0; it also carries the unreleased 7.8.1 changes below. Record and replay, and guide mode: the two items of [the 2026-10-25 gaps review](docs/reviews/2026-10-25-computer-use-gaps.md)
 (P2-11, P2-15) that following a Blender tutorial showed matter most, and a hand-off to the person at sign-in and
-verification screens. Desktop lists 40 tools on macOS (49,224 bytes) and full 81 (88,349).
+verification screens. Desktop lists 40 tools on macOS (49,489 bytes) and full 81 (88,614).
 
 Checked live in Blender 5.3.0 on macOS 26.2, reading the result back from Blender: seven recorded actions (X-ray on and
 off, a sculpt stroke and its undo, opening and closing the View menu) exported with an `expect` each and replayed with
@@ -91,11 +91,129 @@ paused input (`handed_off`) and put its message on the card until `done`.
   version against this package's, and a newer checkout build that the platform package shadows (in a checkout, the
   platform package in node_modules resolves first). A key this release knows but the addon refuses is now blamed on the
   addon instead of being listed as valid in the same error.
+- **A read-only Blender bridge (experimental)**, part 3 of
+  [the sculpting plan](docs/reviews/2026-11-22-blender-sculpting-plan.md), option B. `COMPUTER_USE_BLENDER=true`
+  (`blender: true` for a host) lists three tools outside the catalog, as live share's are: `blender_view` (the
+  viewport's place on screen, the view, and world points as screen points and back), `blender_locate` (objects, the
+  surface under a screen point, the nearest surface point, vertex groups' centres) and `blender_measure` (counts, depth
+  on a grid, a fold check, what changed since the last measure). Results are in screen points, ready for `click` and
+  `mouse_drag`, and labelled untrusted. They talk to an add-on (`libexec/blender-bridge`, run with `--python` or
+  installed) that listens on 127.0.0.1 with a token kept in a file only the user can read, takes four typed commands,
+  and changes nothing: no Python from the wire, no operators, no property writes, which a test checks in its source.
+  It locates and measures; every stroke stays a mouse or pen stroke. Refusals are named (`blender_bridge_not_running`,
+  `blender_bridge_refused`, `blender_bridge_busy`, `no_viewport`, `object_not_found`) and `doctor` gains
+  `blender_bridge` when the option is on. Checked live on Blender 5.3.0 and macOS 26.2 at one pixel per point
+  (projection within 1.5 px of a capture, depth within 0.0002 on a cube, a plain mesh read current in Sculpt Mode);
+  dyntopo and Multires are reported as lagging, not read; Retina, Windows and Linux are not run. See *Asking Blender
+  where things are* in AGENTS.md.
 
+- **Brush work: the stroke tools (opt-in, `COMPUTER_USE_STROKES=true` or `strokes: true`).** From following a sculpting
+  tutorial in Blender ([the plan](docs/reviews/2026-11-22-blender-sculpting-plan.md), [the sphere test](docs/reviews/2026-11-22-sphere-test.md),
+  [the head test](docs/reviews/2026-11-22-head-test.md)): strokes placed by eye took three to six tries each, and the same
+  strokes sized from a measured gain and followed by a measurement landed every time. Three tools, outside every
+  profile's list and byte budget until the group is on (then `desktop` lists 43 tools):
+  - **`mouse_strokes`**: up to 200 strokes in one call, each a path, a curve through points, an arc or a hatch of
+    parallel lines, resampled at an even spacing, with `repeat`, modifiers, held keys and a pen pressure number, list or
+    profile (`taper`, `ramp_up`, `ramp_down`). Everything is checked before anything moves, the target is focused once,
+    and a pause, a stop or the person taking over ends the batch with the button and keys released and
+    `strokes_stopped` saying how many ran. It is a `run_steps` step and is recorded for `export_steps`.
+  - **`measure_capture`** (macOS): a window read into numbers by the capture helper, with no model looking at it.
+    `outline` (the largest shape's box, centre, fitted circle, reach along rays, edges per row), `depth` (grey levels
+    on a grid, mapped through a calibration table), `compare` (the shape against a target image: overlap, and where it
+    falls short or goes beyond) and `change` (what changed since the last look, as separate boxes with their share and
+    strength). Window points, with `screen_origin`, like `read_window_text`.
+  - **`stroke_loop`** (macOS, experimental): stroke, measure, correct, in the server with no model turn inside. Errors
+    come from `measure_capture` (`gaps` along rays, `rows_left` or `rows_right` per row, `depth` on a grid); strokes
+    are `drag` or `dab`, sized from a gain the loop corrects as it measures, aimed at 60% of what is needed; keys and
+    waits can run before each measure and each round of strokes.
+
+  Checked live in Blender 5.3.0 on macOS 26.2 through these tools: a sphere's outline read to 0.1 px of a fitted circle;
+  one Grab stroke reported as two change boxes (the mirror); `stroke_loop` took a sphere to an ellipse in 3 rounds, 14
+  strokes and 3.7 s (99.4% overlap, worst gap 3 points); a dent read through the depth view as 6.38 cm against 6.43 cm
+  in the mesh. Not checked: any app but Blender, pen pressure in the batch, and the loop on a real feature (the head
+  test used scripts, not this tool). The helper's image maths is tested on generated images; Windows and Linux have
+  `mouse_strokes` only.
+- **Fields, not only outlines** (from [the research review](docs/reviews/2026-11-22-agent-sculpting-research.md), R1 to
+  R4; part of the stroke group). An outline can never show a hollow, so `measure_capture` also reads fields:
+  - `normals` decodes a normal-coloured view on a grid into unit vectors, and `surface` reports from it how sharply the
+    surface turns between neighbouring cells (mean, 95th percentile, `roughness`, and `folds` above `fold_degrees`).
+  - `depth` takes `gradient: true`, and counts cells whose grey is outside the calibration table (`clamped`, with a
+    warning) instead of silently clamping them.
+  - `save_as` keeps a depth or normals grid under a name and `against` compares a later one with it: the error per
+    cell, overall, and per named box in `regions`. A reference form shown in the same view becomes a target that way.
+  - `stroke_loop` takes `target_field` (a saved depth grid), a brush `footprint` (the error is covered with footprints,
+    so a wide feature gets strokes side by side), `undo_key` (a round that made the error worse is undone and planned
+    again from what it really did) and `guard` (a second measure, such as `surface` roughness, that ends the loop when
+    it passes a limit). Three rounds that change nothing measured end the loop.
+  - `stroke_loop {smooth}` reads the error at the scale of the brush: each place takes the weighted mean of the
+    errors within that width (window points), so a wide brush corrects the wide part of a miss and leaves the narrow
+    part to a narrower one. Run it wide first, then again without it. In the first anatomical head run a pass at 50
+    points took the face from 2.3 to 1.1 mm rms in 22 strokes and the pass at 28 points from 1.4 to 0.8 mm in 58
+    (`docs/reviews/2026-11-24-anatomical-head.md`).
+  - The blender-sculpt skill gains an anatomical head atlas (`skills/blender-sculpt/scripts/atlas.mjs`): a head as a
+    signed distance function fitted to the NIOSH head-and-face survey's means (Zhuang and Bradtmiller 2005), the
+    calipers and tape that measure it and any sculpt, a scorecard in standard deviations, distance and facing error
+    by part, and its 31 forms listed as primitives a keyboard can type. It is a script in the skill, not a tool.
+
+  Live in Blender 5.3 on a sphere: normals within 0.9 degrees of the true normal on average and 3.1 at worst (709
+  cells, a matcap normal view); one Draw stroke's footprint read as 1.01 cm high against 0.93 cm in the mesh; a dent
+  wider than the brush (0.52 by 0.28 m, 7 cm deep) dug by footprint cover in 42 strokes and 10 s to 1.3 cm at worst and
+  4 mm on average against the mesh, with three rounds undone on the way. On the head test's saved tries the surface
+  measure gave roughness 2.3 for the clean blockout, 5.0 for the try with a hollow, ridged face, and 11.3 for the
+  blockout with a nose and lips: it catches lumps at the outline stage, where nothing should be sharp, and it cannot
+  tell wanted features from unwanted ones, so it is not a pass or fail gate on a finished face. Not done: sculpting to
+  a reference form (the comparison is checked, by region, between two saved heads; no reference mesh was used).
+- **A step's check can say where and how much.** `expect: {changed: true, within: [x, y, w, h]}` requires the change
+  inside that box (window points), `only: true` nowhere else; the step's record carries `change` (boxes, share,
+  strength). With the stroke group on, `expect: {measure, value, below, above}` checks a number read by
+  `measure_capture`, such as `gaps.max` or `target.overlap`. `verify: true` on an input tool now adds `change` to a
+  `changed` result. The boxes need the macOS capture helper.
+- **`click_text {appeared: true}`** (in `run_steps`): only text that appeared since the step before is read, once the
+  window has stopped changing, so the word in a menu that just opened is clicked and not the same word elsewhere (a
+  viewport's own "Plane" label). With no `nth`, a line that is exactly the text now beats a longer line that contains
+  it ("Crease", not "Crease Polish"), and `match: "exact"` accepts a label the app cut short ("Clay St..." for
+  "Clay Strips").
+- **Brush work has its own guidance.** The instructions say to zoom the app's view until a feature spans at least 100
+  pixels before a precise stroke, and `get_tool_guide` answers sculpting and painting tasks with the method: a test
+  stroke measured first, 60% then correct, large brushes for the overall form only, strokes as wide as the feature, a
+  look at the shaded surface at every stage.
 - **`scripts/bench-replay.mjs`**: a task done once by a model through the server and then replayed with `run_steps`,
   with model calls, tool calls, tokens, wall time and success for both. First numbers (macOS 26.2, Claude Opus 5.5):
   Calculator 25.1 s and 10 model calls against a 3.0 s replay; TextEdit 8.3 s against 0.3 s; a Blender replay stopped
   at a check its recording took from an incidental change (`docs/EFFICIENCY.md`).
+- **Pen pressure on Windows and Linux: written, not yet run there.** `mouse_drag {pressure}` was macOS only and refused
+  elsewhere. Windows and Linux have no pressure on a mouse event, so the stroke is drawn by a pen the server makes
+  (`native/src/pen.rs`), behind the same native call as macOS (`mousePenEvent`). The code compiles for
+  `x86_64-pc-windows-msvc` and the Linux targets and its arithmetic is unit-tested; no stroke has been drawn with it on
+  either system, so treat it as untested until one has.
+  - **Windows**: a synthetic pen (`CreateSyntheticPointerDevice(PT_PEN)`, `InjectSyntheticPointerInput`, Windows 10
+    version 1809 and later), pressure 0 to 1024, in physical pixels. The two functions are looked up at run time, so
+    the addon still loads on an older Windows and the call returns `pen_unavailable`. While the tip is down the last
+    frame is repeated every 40 ms between events, because Windows ends an injected contact that is not refreshed.
+  - **Linux**: a virtual tablet through `/dev/uinput` (`ABS_X`, `ABS_Y`, `ABS_PRESSURE`, `BTN_TOOL_PEN`, `BTN_TOUCH`),
+    made on the first stroke and kept for the process, on X11 and Wayland alike. A user who may not open `/dev/uinput`
+    gets `pen_unavailable` with the udev rule that allows it; nothing falls back to a mouse drag, and nothing is
+    changed on the system. On X11 the pointer is read once the pen hovers at the first point, before the tip goes
+    down: if it is not there (Xvfb, XRDP and VNC servers read no kernel devices; a tablet mapped to one monitor) the
+    call returns `pen_misplaced` and nothing is drawn. Wayland gives no program the pointer position, so there the
+    stroke goes ahead unchecked, and which monitor a tablet covers is the compositor's choice.
+  - **What differs from macOS.** The release lifts the pen where it is and takes it out of range, so a stroke ends at
+    the pressure its list ends at (macOS ends at full pressure because its pen cannot leave proximity). The pen has a
+    tip only: `pressure` with `button` `right` or `middle` is refused with `pressure_unsupported`. Under libinput a
+    pressure below a few percent reads as the pen hovering, as with a real pen. Modifiers are held as keys from the
+    press to the release; `hold_keys` and `key_presses` work as for a mouse drag. Stop lifts the pen.
+  - The agent's own stroke is not read as the person taking over: the X11 input monitor leaves the server's tablet
+    out, Mutter's idle clock sets its events aside, and on Windows a pen-promoted mouse event within half a second of
+    an injected frame is the agent's.
+  - `pressure_unsupported`, `pen_unavailable` and `pen_misplaced` are in the refusal table with a hint each. `doctor`'s
+    `native_addon` check expects `mousePenEvent` on every platform.
+
+### Fixed
+
+- **`ask_person` and `hand_off {wait_ms}` no longer lose a slow answer.** A default MCP client gives up on a request
+  after 60 s while the card still shows the question. Both now send a progress notification every 20 s while they wait
+  (`keepAliveMs` for an embedding host), so a client that resets its timeout on progress keeps waiting; the in-process
+  client takes `onProgress` on `callTool` and does that. Seen live: answers after a minute were lost.
 
 ### Changed
 
@@ -106,6 +224,43 @@ paused input (`handed_off`) and put its message on the card until `done`.
   names both grants.
 - Eight tool descriptions (`doctor`, `zoom`, `read_window_text`, `wait_for_text`, `wait_for_stable`, `list_windows`,
   `get_tool_guide`, `control_status`) are shorter, to keep `desktop` under its 48,000-byte budget with the new parameters.
+- **`stroke_loop` covers a depth field in rows half a footprint apart.** In Blender 5.3, Draw passes one brush radius
+  apart left grooves (4% of the raise) and half a radius apart left the surface smooth (0.3%)
+  ([brush tests](docs/reviews/2026-11-26-brush-tests.md)). The old cover modelled each pass as a bell as wide as the
+  footprint and so spaced passes about a footprint apart.
+  - **How it works now.** With a dab's `footprint`, the loop reads the error on a lattice `spacing` apart (new on the
+    stroke; default half the footprint, in whole points). It stacks the passes each row needs as layers of long
+    strokes, and works the worst rows first, up to `per_round` × `max_passes` presses a round. It ends with a pass on
+    every other row when less than a layer is left.
+  - **Learning.** The gain is learnt over the whole field as a long stroke's centre-line height. The old cover learnt
+    from the height it aimed for, not the one it measured, and its gain fell to a fifth.
+  - **Stopping.** The loop stops and says why when one pass is more than the error left needs, or when what is left
+    is narrower than the rows.
+  - **Results.** In a simulation of Draw's falloff on a plateau, 0.12% roughness was left, against 1.86% with rows
+    one radius apart and 4.7% to 5.4% for the old cover (960 presses, not finished in 20 rounds, against 100).
+  - **Live in Blender 5.3** on a sphere, a 40 mm plateau with real mouse strokes:
+    - 68 presses in 18 s.
+    - The rms error was 2.0 mm, against 3.1 mm for rows one radius apart.
+    - The middle stayed at 0.2% roughness through four rounds, against 3.8% for the control's first round.
+    - The last half layer (every other row) took the middle from 32.5 to 37.6 mm, and its roughness to 0.67%.
+    - Edges narrower than the brush overshoot at their foot by 12%, as the simulation predicted.
+  - **`pen: true` on a dab with a footprint draws the rows as a pen.** Each place gets the share of a pass it needs,
+    so passes need not be whole and there are no layers or half layers. Measured in Blender 5.3, Draw's height is in
+    proportion to pen pressure from 0.1 to 1 (within 5%). A pressure list along a stroke gives the profile it lists,
+    and the release at full pressure adds nothing.
+  - **Live, the pen against whole passes on the same plateau.** The deep middle came to 39.3 mm (target 40) at 0.27%
+    roughness, against 37.6 mm at 0.67%. The rms error was 1.8 mm against 2.0, and the learnt gain was 4.3 to 4.4 mm,
+    against 4.3 from the formula. It took 103 presses in 34 s against 68 in 18 s; the last 35 worked corners narrower
+    than the brush.
+  - **What changes in the result.** A cover round reports `rows` (and `deferred`, `every_other_row`) instead of
+    `places`, and the result adds `cover: {spacing, layer}`.
+- **`mouse_strokes` keeps a pressure list with the places along a repeated stroke.** Odd passes are drawn back the
+  other way, and the list was spread along the pen's travel, so an uneven profile (a list, `ramp_up`, `ramp_down`) came
+  out mirrored on every other pass.
+- `stroke_loop`'s message when three rounds change nothing now says first that what is left may be narrower than the
+  brush, before the view and the calibration.
+- The blender-direct and computer-use skills say to size a sculpt brush in Scene units for measured work (Brush
+  Settings › Size Unit › Scene). In View units a stroke at twice the zoom rose half as high and half as wide.
 
 ## v7.8.1 (unreleased)
 
@@ -142,7 +297,8 @@ Every change was checked against Blender 5.3.0 on macOS 26.2, reading the result
   is dragged).
 - `mouse_drag` takes `pressure` on macOS: the drag is a pen, and paint and sculpt tools follow the pressure. It ends at
   full pressure, because an app keeps the last pressure until a pen leaves proximity, which a synthetic pen cannot do.
-  Elsewhere it is refused with `pressure_unsupported`.
+  Elsewhere it was refused with `pressure_unsupported` (8.0 adds a pen on Windows and Linux, written and not yet run
+  there: see above).
 - The numeric keypad on every platform: `numpad0` to `numpad9`, `numpad_decimal`, `numpad_enter`, `numpad_add`,
   `numpad_subtract`, `numpad_multiply`, `numpad_divide`, `numpad_equals`, with `kp1`, `kp_1`, `numpad.` and similar
   spellings.

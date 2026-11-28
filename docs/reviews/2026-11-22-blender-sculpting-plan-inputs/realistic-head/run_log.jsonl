@@ -1,0 +1,28 @@
+{"at_s":7.2,"stage":"measure","front":{"overlap":0.6446,"max":210,"rms":66.5},"side":{"overlap":0.6252,"max":217.5,"rms":73.4}}
+{"at_s":8.5,"stage":"measure","front":{"overlap":0.9024,"max":44.5,"rms":15.4},"side":{"overlap":0.8266,"max":109.5,"rms":42.3}}
+{"at_s":13.6,"stage":"outline","size":260,"cycle":0,"view":"front","start":{"max":44.5,"rms":17.894},"final":{"max":10,"rms":5.9565},"rounds":4,"strokes":7,"ms":5453,"stopped":null}
+{"at_s":21.9,"stage":"outline","size":260,"cycle":0,"view":"side","start":{"max":109.5,"rms":42.3216},"final":{"max":28.5,"rms":9.6679},"rounds":4,"strokes":20,"ms":8347,"stopped":null}
+{"at_s":22.8,"stage":"outline","size":260,"cycle":1,"view":"front","start":{"max":10,"rms":6.1386},"final":{"max":10,"rms":6.1386},"rounds":0,"strokes":0,"ms":875,"stopped":null}
+{"at_s":30.1,"stage":"outline","size":260,"cycle":1,"view":"side","start":{"max":28.5,"rms":9.6679},"final":{"max":14,"rms":5.5805},"rounds":4,"strokes":11,"ms":7258,"stopped":null}
+{"at_s":30.9,"stage":"outline","size":260,"cycle":2,"view":"front","start":{"max":10,"rms":5.5276},"final":{"max":10,"rms":5.5276},"rounds":0,"strokes":0,"ms":855,"stopped":null}
+{"at_s":37.2,"stage":"outline","size":260,"cycle":2,"view":"side","start":{"max":14,"rms":5.5805},"final":{"max":12,"rms":5.2967},"rounds":4,"strokes":6,"ms":6226,"stopped":null}
+{"at_s":38.9,"stage":"outline","size":260,"front":{"overlap":0.952,"max":41,"rms":8.5},"side":{"overlap":0.9711,"max":12,"rms":5.3}}
+{"at_s":41.7,"stage":"outline","size":180,"cycle":0,"view":"front","start":{"max":9,"rms":5.202},"final":{"max":7,"rms":3.8274},"rounds":1,"strokes":3,"ms":2056,"stopped":null}
+{"at_s":47.9,"stage":"outline","size":180,"cycle":0,"view":"side","start":{"max":12,"rms":5.3294},"final":{"max":10.5,"rms":4.105},"rounds":4,"strokes":17,"ms":6196,"stopped":null}
+{"at_s":48.8,"stage":"outline","size":180,"cycle":1,"view":"front","start":{"max":7,"rms":3.7803},"final":{"max":7,"rms":3.7803},"rounds":0,"strokes":0,"ms":877,"stopped":null}
+{"at_s":51.8,"stage":"outline","size":180,"cycle":1,"view":"side","start":{"max":10.5,"rms":4.105},"final":{"max":7,"rms":3.7114},"rounds":2,"strokes":5,"ms":3036,"stopped":null}
+{"at_s":53.5,"stage":"outline","size":180,"front":{"overlap":0.9567,"max":41,"rms":8.1},"side":{"overlap":0.9769,"max":7,"rms":3.7}}
+{"at_s":9.7,"stage":"measure","front":{"overlap":0.9024,"max":44.5,"rms":15.4},"side":{"overlap":0.8461,"max":106.5,"rms":32.3}}
+{"at_s":14.4,"stage":"outline","size":260,"cycle":0,"view":"front","start":{"max":44.5,"rms":17.894},"final":{"max":10,"rms":5.9565},"rounds":4,"strokes":7,"ms":4821,"stopped":null}
+{"at_s":21.6,"stage":"outline","size":260,"cycle":0,"view":"side","start":{"max":106.5,"rms":32.289},"final":{"max":20,"rms":6.0879},"rounds":4,"strokes":20,"ms":7197,"stopped":null}
+{"at_s":22.4,"stage":"outline","size":260,"cycle":1,"view":"front","start":{"max":10,"rms":5.8512},"final":{"max":10,"rms":5.8512},"rounds":0,"strokes":0,"ms":746,"stopped":null}
+{"at_s":27.7,"stage":"outline","size":260,"cycle":1,"view":"side","start":{"max":20,"rms":6.0879},"final":{"max":13,"rms":5.2397},"rounds":4,"strokes":6,"ms":5336,"stopped":null}
+{"at_s":28.5,"stage":"outline","size":260,"cycle":2,"view":"front","start":{"max":10,"rms":5.8512},"final":{"max":10,"rms":5.8512},"rounds":0,"strokes":0,"ms":755,"stopped":null}
+{"at_s":33.5,"stage":"outline","size":260,"cycle":2,"view":"side","start":{"max":13,"rms":5.2397},"final":{"max":13.5,"rms":4.6319},"rounds":4,"strokes":4,"ms":5063,"stopped":null}
+{"at_s":35,"stage":"outline","size":260,"front":{"overlap":0.9518,"max":41,"rms":8.6},"side":{"overlap":0.9752,"max":13.5,"rms":4.6}}
+{"at_s":8.5,"stage":"profile","name":"brow to nose","start":{"max":10,"rms":5.0503},"final":{"max":4.5,"rms":2.321},"rounds":2,"strokes":4,"ms":3886,"stopped":null}
+{"at_s":10.9,"stage":"profile","name":"mouth and chin","start":{"max":8,"rms":3.5699},"final":{"max":4.1,"rms":2.0776},"rounds":1,"strokes":2,"ms":2406,"stopped":null}
+{"at_s":11.7,"stage":"profile","name":"whole face","start":{"max":4.5,"rms":2.2012},"final":{"max":4.5,"rms":2.2012},"rounds":0,"strokes":0,"ms":784,"stopped":null}
+{"at_s":13.3,"stage":"profile","front":{"overlap":0.9518,"max":41,"rms":8.6},"side":{"overlap":0.9776,"max":9.5,"rms":4.1}}
+{"at_s":15.1,"stage":"sockets","clamped_at_start":8,"start":{"max":0.1389,"rms":0.0499},"final":{"max":0.0249,"rms":0.0097},"rounds":6,"strokes":39,"ms":6183,"undone":0,"stopped":null}
+{"at_s":16.7,"stage":"sockets","front":{"overlap":0.9518,"max":41,"rms":8.6},"side":{"overlap":0.9776,"max":9.5,"rms":4.2}}

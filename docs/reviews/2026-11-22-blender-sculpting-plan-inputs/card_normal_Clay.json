@@ -1,0 +1,54 @@
+{
+ "px_per_m": 289.78,
+ "rows": [
+  {
+   "brush": "Clay Strips",
+   "size": 100,
+   "strength": 0.5,
+   "passes": 1,
+   "sub": false,
+   "side": "left",
+   "peak_px": 3,
+   "peak_m": 0.0104,
+   "at_z": 0.131,
+   "half_width_m": 0.335,
+   "truth_m": 0.0105,
+   "truth_z": 0.15
+  },
+  {
+   "brush": "Clay Strips",
+   "size": 100,
+   "strength": 0.5,
+   "passes": 3,
+   "sub": false,
+   "side": "left",
+   "peak_px": 8.2,
+   "peak_m": 0.0282,
+   "at_z": 0.12,
+   "half_width_m": 0.335,
+   "truth_m": 0.028,
+   "truth_z": 0.15
+  },
+  {
+   "brush": "Clay Strips",
+   "size": 100,
+   "strength": 1,
+   "passes": 1,
+   "sub": false,
+   "side": "left",
+   "peak_px": 11.4,
+   "peak_m": 0.0395,
+   "at_z": 0.127,
+   "half_width_m": 0.331,
+   "truth_m": 0.0398,
+   "truth_z": 0.15
+  }
+ ],
+ "seconds": 15.93,
+ "stats": {
+  "calls": 29,
+  "waits": 0,
+  "strokes": 5,
+  "batches": 20
+ }
+}

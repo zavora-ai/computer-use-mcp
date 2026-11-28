@@ -1,0 +1,40 @@
+{
+ "men": {
+  "free": {
+   "headHalfBreadth": 76.5,
+   "headHalfLength": 96.8,
+   "vertexHeight": 125.744,
+   "squareness": 2.76,
+   "glabellaDepth": 97.26,
+   "cheekForward": -0.8,
+   "jawFullness": 4.004,
+   "zygionHalf": 69.87,
+   "gonionHalf": 57.04,
+   "mentonDrop": -1.008,
+   "subnasaleDrop": -3.672,
+   "tipForward": -3.096,
+   "alarHalf": 18.3,
+   "neckScale": 0.994,
+   "templeHalf": -4.44
+  }
+ },
+ "women": {
+  "free": {
+   "headHalfBreadth": 73.4,
+   "headHalfLength": 91.98,
+   "vertexHeight": 121.968,
+   "squareness": 2.811,
+   "glabellaDepth": 91.424,
+   "cheekForward": -3.24,
+   "jawFullness": 2.324,
+   "zygionHalf": 62.27,
+   "gonionHalf": 36.61,
+   "mentonDrop": -3.096,
+   "subnasaleDrop": -5.544,
+   "tipForward": -3.024,
+   "alarHalf": 16.6,
+   "neckScale": 0.829,
+   "templeHalf": -6.88
+  }
+ }
+}

@@ -454,8 +454,15 @@ mod linux {
         Ok(())
     }
 
+    /// The X pointer's position, or None without an X display. The pen checks its arrival against it (pen.rs).
+    pub(crate) fn x_pointer_position() -> Option<(i32, i32)> {
+        x11_impl::cursor_position().ok()
+    }
+
     /// Release every button this process holds (7.7.0: before, Linux released nothing on Stop).
     pub(crate) fn release_agent_held_buttons() {
+        // 8.0: a pen stroke in progress ends too.
+        crate::pen::lift();
         let held = AGENT_BUTTONS_HELD.swap(0, Ordering::AcqRel);
         for (bit, btn) in [(1u8, 1u32), (2, 3), (4, 2)] {
             if held & bit == 0 {
@@ -1246,6 +1253,8 @@ mod win {
 
     /// Release every button this process holds, where the cursor is. Runs on the emergency latch's own thread.
     pub(crate) fn release_agent_held_buttons() {
+        // 8.0: a pen stroke in progress ends too.
+        crate::pen::lift();
         let held = AGENT_BUTTONS_HELD.swap(0, Ordering::AcqRel);
         for (bit, up) in [(1u8, MOUSEEVENTF_LEFTUP), (2, MOUSEEVENTF_RIGHTUP), (4, MOUSEEVENTF_MIDDLEUP)] {
             if held & bit != 0 {
@@ -1363,3 +1372,6 @@ pub(crate) fn release_agent_held_buttons() {
 pub(crate) fn release_agent_held_buttons() {
     linux::release_agent_held_buttons();
 }
+
+#[cfg(target_os = "linux")]
+pub(crate) use linux::x_pointer_position;

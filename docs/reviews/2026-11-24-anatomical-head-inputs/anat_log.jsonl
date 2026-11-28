@@ -1,0 +1,81 @@
+{"stage":"typed","at_s":33,"primitives":6,"typed_transforms":36,"typed_s":29.2,"objects_after_join":1,"verts":23168,"front":{"overlap":0.8797,"max":55,"rms":19.4,"max_mm":24.2,"rms_mm":8.5},"side":{"overlap":0.8632,"max":61,"rms":25.3,"max_mm":26.8,"rms_mm":11.1}}
+{"stage":"outline","at_s":22.7,"size":420,"cycle":0,"view":"front","start":{"max":51,"rms":19.6869},"final":{"max":51,"rms":18.2831},"rounds":4,"strokes":8,"ms":6577,"stopped":null}
+{"stage":"outline","at_s":30.1,"size":420,"cycle":0,"view":"right","start":{"max":61,"rms":25.1156},"final":{"max":52,"rms":19.0903},"rounds":4,"strokes":19,"ms":7421,"stopped":null}
+{"stage":"outline","at_s":36.9,"size":420,"cycle":1,"view":"front","start":{"max":51,"rms":18.2303},"final":{"max":51,"rms":17.9476},"rounds":4,"strokes":4,"ms":6785,"stopped":null}
+{"stage":"outline","at_s":43.9,"size":420,"cycle":1,"view":"right","start":{"max":52,"rms":19.1028},"final":{"max":52,"rms":18.1328},"rounds":4,"strokes":11,"ms":7037,"stopped":null}
+{"stage":"outline","at_s":45.5,"size":420,"front":{"overlap":0.9016,"max":51,"rms":17.3,"max_mm":22.4,"rms_mm":7.6},"side":{"overlap":0.9056,"max":52,"rms":18.1,"max_mm":22.8,"rms_mm":7.9}}
+{"stage":"outline","at_s":53.3,"size":210,"cycle":0,"view":"front","start":{"max":51,"rms":17.9325},"final":{"max":51,"rms":16.7961},"rounds":4,"strokes":18,"ms":7043,"stopped":null}
+{"stage":"outline","at_s":61,"size":210,"cycle":0,"view":"right","start":{"max":52,"rms":18.2231},"final":{"max":52,"rms":16.6158},"rounds":4,"strokes":20,"ms":7659,"stopped":null}
+{"stage":"outline","at_s":66.1,"size":210,"cycle":1,"view":"front","start":{"max":51,"rms":16.7961},"final":{"max":51,"rms":16.6954},"rounds":3,"strokes":12,"ms":5108,"stopped":"Three rounds in a row changed nothing that is measured: check the view, the calibration (does the table cover these grey levels?) and that the brush reaches the surface."}
+{"stage":"outline","at_s":73.5,"size":210,"cycle":1,"view":"right","start":{"max":52,"rms":16.6158},"final":{"max":52,"rms":16.2976},"rounds":4,"strokes":20,"ms":7376,"stopped":null}
+{"stage":"outline","at_s":75,"size":210,"front":{"overlap":0.9151,"max":51,"rms":15.9,"max_mm":22.4,"rms_mm":7},"side":{"overlap":0.9175,"max":52,"rms":16.3,"max_mm":22.8,"rms_mm":7.2}}
+{"stage":"typed","at_s":38.1,"primitives":6,"typed_transforms":36,"typed_s":34.3,"objects_after_join":1,"verts":23168,"front":{"overlap":0.9424,"max":27.5,"rms":11.1,"max_mm":12.1,"rms_mm":4.9},"side":{"overlap":0.906,"max":61,"rms":21.5,"max_mm":26.8,"rms_mm":9.4}}
+{"stage":"outline","at_s":14.7,"size":420,"cycle":0,"view":"front","start":{"max":27,"rms":10.9511},"final":{"max":27,"rms":7.6675},"rounds":4,"strokes":7,"ms":4939,"stopped":null}
+{"stage":"outline","at_s":21.9,"size":420,"cycle":0,"view":"right","start":{"max":61,"rms":21.4275},"final":{"max":35,"rms":12.6094},"rounds":4,"strokes":19,"ms":7159,"stopped":null}
+{"stage":"outline","at_s":23.4,"size":420,"front":{"overlap":0.9593,"max":27,"rms":7.7,"max_mm":11.9,"rms_mm":3.4},"side":{"overlap":0.9423,"max":35,"rms":12.6,"max_mm":15.4,"rms_mm":5.5}}
+{"stage":"outline","at_s":30.8,"size":210,"cycle":0,"view":"front","start":{"max":27,"rms":7.7057},"final":{"max":14.5,"rms":4.4895},"rounds":4,"strokes":13,"ms":6634,"stopped":null}
+{"stage":"outline","at_s":37.6,"size":210,"cycle":0,"view":"right","start":{"max":35,"rms":12.7685},"final":{"max":19,"rms":6.7043},"rounds":4,"strokes":20,"ms":6756,"stopped":null}
+{"stage":"outline","at_s":42.9,"size":210,"cycle":1,"view":"front","start":{"max":14.5,"rms":4.6724},"final":{"max":8.5,"rms":3.4071},"rounds":4,"strokes":12,"ms":5250,"stopped":null}
+{"stage":"outline","at_s":49.2,"size":210,"cycle":1,"view":"right","start":{"max":19,"rms":6.9121},"final":{"max":14,"rms":5.4448},"rounds":4,"strokes":20,"ms":6339,"stopped":null}
+{"stage":"outline","at_s":50.8,"size":210,"front":{"overlap":0.9771,"max":10.5,"rms":3.6,"max_mm":4.6,"rms_mm":1.6},"side":{"overlap":0.9723,"max":14,"rms":5.4,"max_mm":6.1,"rms_mm":2.4}}
+{"stage":"score","at_s":0.9,"score":"outline","verts":23168,"within_half_sd":6,"within_1_sd":6,"measured":14,"mean_abs_z":1.08,"landmarks":5,"mean_mm":3.16,"p95_mm":9.11}
+{"stage":"depth","at_s":16.8,"view":"front","brush":"Draw","size":150,"smooth":95,"tol_mm":2.9,"start_mm":{"max":30,"rms":6.74},"final_mm":{"max":25.2,"rms":4.18},"rounds":6,"strokes":47,"ms":9909,"undone":2,"converged":false,"stopped":"Round 6 was undone: the error rose from 0.0567 to 0.0718. That is the second undone round."}
+{"stage":"depth","at_s":14.5,"view":"front","brush":"Draw","size":150,"smooth":95,"tol_mm":2.9,"start_mm":{"max":5.5,"rms":2.82},"final_mm":{"max":5.3,"rms":2.51},"rounds":8,"strokes":48,"ms":7810,"undone":0,"converged":false,"stopped":"Three rounds in a row changed nothing that is measured: check the view, the calibration (does the table cover these grey levels?) and that the brush reaches the surface."}
+{"stage":"depth","at_s":23.3,"view":"front","brush":"Draw","size":80,"smooth":50,"tol_mm":2.2,"start_mm":{"max":11.1,"rms":4.04},"final_mm":{"max":3.5,"rms":1.53},"rounds":7,"strokes":72,"ms":11594,"undone":2,"converged":false,"stopped":"Round 7 was undone: the error rose from 0.0208 to 0.0216. That is the second undone round."}
+{"stage":"score","at_s":0.9,"score":"depth1","verts":23168,"within_half_sd":5,"within_1_sd":9,"measured":14,"mean_abs_z":1.16,"landmarks":6,"mean_mm":2.75,"p95_mm":7.98}
+{"stage":"typed","at_s":38.3,"primitives":6,"typed_transforms":36,"typed_s":34.5,"objects_after_join":1,"verts":23114,"front":{"overlap":0.9424,"max":27.5,"rms":11.1,"max_mm":12.1,"rms_mm":4.9},"side":{"overlap":0.9074,"max":61,"rms":21.5,"max_mm":26.8,"rms_mm":9.4}}
+{"stage":"outline","at_s":14.7,"size":420,"cycle":0,"view":"front","start":{"max":27,"rms":10.9511},"final":{"max":27,"rms":7.6675},"rounds":4,"strokes":7,"ms":4958,"stopped":null}
+{"stage":"outline","at_s":21.9,"size":420,"cycle":0,"view":"right","start":{"max":61,"rms":21.41},"final":{"max":35,"rms":12.7399},"rounds":4,"strokes":19,"ms":7146,"stopped":null}
+{"stage":"outline","at_s":23.4,"size":420,"front":{"overlap":0.9593,"max":27,"rms":7.7,"max_mm":11.9,"rms_mm":3.4},"side":{"overlap":0.9423,"max":35,"rms":12.7,"max_mm":15.4,"rms_mm":5.6}}
+{"stage":"outline","at_s":30.8,"size":210,"cycle":0,"view":"front","start":{"max":27,"rms":7.7057},"final":{"max":14.5,"rms":4.4895},"rounds":4,"strokes":13,"ms":6593,"stopped":null}
+{"stage":"outline","at_s":37.6,"size":210,"cycle":0,"view":"right","start":{"max":35,"rms":12.8974},"final":{"max":20,"rms":7.3217},"rounds":4,"strokes":20,"ms":6756,"stopped":null}
+{"stage":"outline","at_s":42.8,"size":210,"cycle":1,"view":"front","start":{"max":14.5,"rms":4.6724},"final":{"max":8.5,"rms":3.4071},"rounds":4,"strokes":12,"ms":5202,"stopped":null}
+{"stage":"outline","at_s":49.1,"size":210,"cycle":1,"view":"right","start":{"max":20,"rms":7.5125},"final":{"max":14,"rms":5.2984},"rounds":4,"strokes":20,"ms":6336,"stopped":null}
+{"stage":"outline","at_s":50.7,"size":210,"front":{"overlap":0.977,"max":10.5,"rms":3.6,"max_mm":4.6,"rms_mm":1.6},"side":{"overlap":0.9716,"max":14,"rms":5.3,"max_mm":6.1,"rms_mm":2.3}}
+{"stage":"score","at_s":1.5,"score":"outline","verts":23114,"within_half_sd":6,"within_1_sd":8,"measured":14,"mean_abs_z":1.19,"landmarks":5,"mean_mm":3.03,"p95_mm":8.85,"facing_deg":18.6}
+{"stage":"depth","at_s":17.3,"view":"front","brush":"Draw","size":150,"smooth":95,"tol_mm":2.9,"start_mm":{"max":10.4,"rms":4.9},"final_mm":{"max":4.6,"rms":2.06},"rounds":8,"strokes":51,"ms":8064,"undone":0,"converged":false,"stopped":"58 places are still beyond the tolerance after 8 rounds."}
+{"stage":"smooth","at_s":14.2,"smooth":"front","size":90,"strength":0.5,"passes":1,"strokes":10,"rect":[1676,291,150,380]}
+{"stage":"depth","at_s":19.1,"view":"front","brush":"Draw","size":80,"smooth":50,"tol_mm":2.2,"start_mm":{"max":16.1,"rms":3.57},"final_mm":{"max":16.8,"rms":2.51},"rounds":4,"strokes":30,"ms":7315,"undone":2,"converged":false,"stopped":"Round 4 was undone: the error rose from 0.0341 to 0.0398. That is the second undone round."}
+{"stage":"smooth","at_s":16.2,"smooth":"front","size":60,"strength":0.35,"passes":1,"strokes":15,"rect":[1676,291,150,380]}
+{"stage":"score","at_s":1.5,"score":"depth2","verts":23114,"within_half_sd":4,"within_1_sd":7,"measured":14,"mean_abs_z":1.28,"landmarks":5,"mean_mm":2.74,"p95_mm":7.71,"facing_deg":17.5}
+{"stage":"typed","at_s":177.2,"primitives":31,"typed_transforms":203,"typed_s":173.2,"objects_after_join":1,"verts":39024,"front":{"overlap":0.9434,"max":27.5,"rms":11.2,"max_mm":12.1,"rms_mm":4.9},"side":{"overlap":0.9295,"max":54.5,"rms":16,"max_mm":23.9,"rms_mm":7}}
+{"stage":"score","at_s":1.7,"score":"typed31","verts":39024,"within_half_sd":10,"within_1_sd":12,"measured":14,"mean_abs_z":0.49,"landmarks":10,"mean_mm":4.6,"p95_mm":10.69,"facing_deg":18.6}
+{"stage":"smooth","at_s":15,"smooth":"front","size":70,"strength":0.6,"passes":2,"strokes":18,"rect":[1676,277,159,396]}
+{"stage":"smooth","at_s":22.6,"smooth":"right","size":70,"strength":0.6,"passes":2,"strokes":19,"rect":[1449,300,214,373]}
+{"stage":"score","at_s":1.7,"score":"blend1","verts":39024,"within_half_sd":5,"within_1_sd":10,"measured":14,"mean_abs_z":0.81,"landmarks":5,"mean_mm":4.79,"p95_mm":10.74,"facing_deg":16.4}
+{"stage":"outline","at_s":12.2,"size":420,"cycle":0,"view":"front","start":{"max":27,"rms":11.0117},"final":{"max":27,"rms":7.6587},"rounds":4,"strokes":7,"ms":4936,"stopped":null}
+{"stage":"outline","at_s":19,"size":420,"cycle":0,"view":"right","start":{"max":54.5,"rms":16.4095},"final":{"max":31,"rms":9.3076},"rounds":4,"strokes":20,"ms":6853,"stopped":null}
+{"stage":"outline","at_s":20.6,"size":420,"front":{"overlap":0.961,"max":27,"rms":7.6,"max_mm":11.9,"rms_mm":3.3},"side":{"overlap":0.9571,"max":31,"rms":9.3,"max_mm":13.6,"rms_mm":4.1}}
+{"stage":"outline","at_s":27.9,"size":210,"cycle":0,"view":"front","start":{"max":27,"rms":7.7307},"final":{"max":14.5,"rms":4.4517},"rounds":4,"strokes":13,"ms":6595,"stopped":null}
+{"stage":"outline","at_s":35,"size":210,"cycle":0,"view":"right","start":{"max":31,"rms":9.5734},"final":{"max":19.5,"rms":5.3761},"rounds":4,"strokes":15,"ms":7076,"stopped":null}
+{"stage":"outline","at_s":41.6,"size":210,"cycle":1,"view":"front","start":{"max":14.5,"rms":4.5567},"final":{"max":14.5,"rms":3.7308},"rounds":4,"strokes":5,"ms":6522,"stopped":null}
+{"stage":"outline","at_s":47.8,"size":210,"cycle":1,"view":"right","start":{"max":19.5,"rms":5.3486},"final":{"max":20.5,"rms":4.9666},"rounds":4,"strokes":20,"ms":6259,"stopped":null}
+{"stage":"outline","at_s":49.4,"size":210,"front":{"overlap":0.9773,"max":16,"rms":4,"max_mm":7,"rms_mm":1.8},"side":{"overlap":0.9742,"max":20.5,"rms":5,"max_mm":9,"rms_mm":2.2}}
+{"stage":"score","at_s":1.7,"score":"outline31","verts":39024,"within_half_sd":6,"within_1_sd":9,"measured":14,"mean_abs_z":0.75,"landmarks":8,"mean_mm":2.82,"p95_mm":7.64,"facing_deg":15.4}
+{"stage":"score","at_s":2.7,"score":"check","verts":39024,"within_half_sd":10,"within_1_sd":12,"measured":14,"mean_abs_z":0.49,"landmarks":10,"mean_mm":4.6,"p95_mm":10.69,"facing_deg":18.6}
+{"stage":"smooth","at_s":14.9,"smooth":"front","size":40,"strength":0.3,"passes":1,"strokes":23,"rect":[1676,277,159,396]}
+{"stage":"smooth","at_s":21.6,"smooth":"right","size":40,"strength":0.3,"passes":1,"strokes":21,"rect":[1449,300,214,373]}
+{"stage":"score","at_s":3,"score":"blendA","verts":39024,"within_half_sd":9,"within_1_sd":12,"measured":14,"mean_abs_z":0.55,"landmarks":8,"mean_mm":4.62,"p95_mm":10.7,"facing_deg":17.1}
+{"stage":"smooth","at_s":14.9,"smooth":"front","size":40,"strength":0.3,"passes":1,"strokes":23,"rect":[1676,277,159,396]}
+{"stage":"smooth","at_s":21.3,"smooth":"right","size":40,"strength":0.3,"passes":1,"strokes":21,"rect":[1449,300,214,373]}
+{"stage":"score","at_s":1.7,"score":"blendB","verts":39024,"within_half_sd":8,"within_1_sd":12,"measured":14,"mean_abs_z":0.61,"landmarks":8,"mean_mm":4.65,"p95_mm":10.71,"facing_deg":16.7}
+{"stage":"outline","at_s":10.3,"size":420,"cycle":0,"view":"front","start":{"max":27.5,"rms":11.0331},"final":{"max":27,"rms":7.7429},"rounds":4,"strokes":7,"ms":5384,"stopped":null}
+{"stage":"outline","at_s":17,"size":420,"cycle":0,"view":"right","start":{"max":54.5,"rms":15.9969},"final":{"max":34.5,"rms":9.6081},"rounds":4,"strokes":17,"ms":6689,"stopped":null}
+{"stage":"outline","at_s":18.8,"size":420,"front":{"overlap":0.961,"max":27,"rms":7.7,"max_mm":11.9,"rms_mm":3.4},"side":{"overlap":0.958,"max":34.5,"rms":9.6,"max_mm":15.2,"rms_mm":4.2}}
+{"stage":"outline","at_s":25.9,"size":210,"cycle":0,"view":"front","start":{"max":27,"rms":7.7708},"final":{"max":15,"rms":4.3035},"rounds":4,"strokes":17,"ms":6349,"stopped":null}
+{"stage":"outline","at_s":32.7,"size":210,"cycle":0,"view":"right","start":{"max":34.5,"rms":9.9065},"final":{"max":17.5,"rms":4.1062},"rounds":4,"strokes":20,"ms":6767,"stopped":null}
+{"stage":"outline","at_s":38.4,"size":210,"cycle":1,"view":"front","start":{"max":15,"rms":4.2115},"final":{"max":8.5,"rms":3.1952},"rounds":4,"strokes":5,"ms":5761,"stopped":null}
+{"stage":"outline","at_s":43.9,"size":210,"cycle":1,"view":"right","start":{"max":17.5,"rms":4.1062},"final":{"max":12,"rms":4.1445},"rounds":4,"strokes":14,"ms":5478,"stopped":null}
+{"stage":"outline","at_s":45.5,"size":210,"front":{"overlap":0.9809,"max":9.5,"rms":3.2,"max_mm":4.2,"rms_mm":1.4},"side":{"overlap":0.9762,"max":12,"rms":4.1,"max_mm":5.3,"rms_mm":1.8}}
+{"stage":"score","at_s":1.8,"score":"outlineB","verts":39024,"within_half_sd":8,"within_1_sd":12,"measured":14,"mean_abs_z":0.51,"landmarks":8,"mean_mm":2.76,"p95_mm":7.73,"facing_deg":15.9}
+{"stage":"depth","at_s":20.7,"view":"front","brush":"Draw","size":80,"smooth":50,"tol_mm":2.2,"start_mm":{"max":30.9,"rms":4.37},"final_mm":{"max":6.2,"rms":1.33},"rounds":7,"strokes":69,"ms":11443,"undone":2,"converged":false,"stopped":"Round 7 was undone: the error rose from 0.0182 to 0.0263. That is the second undone round."}
+{"stage":"smooth","at_s":18.2,"smooth":"front","size":40,"strength":0.25,"passes":1,"strokes":21,"rect":[1676,295,150,360]}
+{"stage":"score","at_s":1.8,"score":"depthB1","verts":39024,"within_half_sd":9,"within_1_sd":13,"measured":14,"mean_abs_z":0.33,"landmarks":5,"mean_mm":2.58,"p95_mm":7.86,"facing_deg":16.6}
+{"stage":"depth","at_s":21.3,"view":"front","brush":"Draw","size":45,"smooth":28,"tol_mm":1.5,"start_mm":{"max":35.1,"rms":2.66},"final_mm":{"max":15.9,"rms":1.57},"rounds":5,"strokes":29,"ms":11158,"undone":3,"converged":false,"stopped":"Round 5 was undone: the error rose from 0.0212 to 0.0262. That is the second undone round."}
+{"stage":"smooth","at_s":21,"smooth":"front","size":30,"strength":0.2,"passes":1,"strokes":26,"rect":[1676,295,150,360]}
+{"stage":"score","at_s":2.9,"score":"depthB2","verts":39024,"within_half_sd":9,"within_1_sd":13,"measured":14,"mean_abs_z":0.34,"landmarks":5,"mean_mm":2.57,"p95_mm":7.85,"facing_deg":16.5}
+{"stage":"depth","at_s":12.4,"view":"front","brush":"Draw","size":80,"smooth":50,"tol_mm":2.2,"start_mm":{"max":6.4,"rms":2.33},"final_mm":{"max":1.9,"rms":1.06},"rounds":4,"strokes":22,"ms":4047,"undone":0,"converged":true,"stopped":null}
+{"stage":"smooth","at_s":16.9,"smooth":"front","size":40,"strength":0.25,"passes":1,"strokes":20,"rect":[1676,295,118,351]}
+{"stage":"depth","at_s":19.6,"view":"front","brush":"Draw","size":45,"smooth":28,"tol_mm":1.5,"start_mm":{"max":3.1,"rms":1.36},"final_mm":{"max":1.4,"rms":0.83},"rounds":4,"strokes":58,"ms":7596,"undone":0,"converged":true,"stopped":null}
+{"stage":"smooth","at_s":18.5,"smooth":"front","size":30,"strength":0.2,"passes":1,"strokes":26,"rect":[1676,295,118,351]}
+{"stage":"score","at_s":1.9,"score":"final","verts":39024,"within_half_sd":9,"within_1_sd":13,"measured":14,"mean_abs_z":0.41,"landmarks":5,"mean_mm":2.64,"p95_mm":7.72,"facing_deg":15.5}
