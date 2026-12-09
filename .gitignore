@@ -19,3 +19,7 @@ showcase-output/
 agents/*/target/
 __pycache__/
 *.pyc
+
+# Local research and review reports; never committed
+reports/
+research_notes/

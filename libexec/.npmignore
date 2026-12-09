@@ -1,0 +1,3 @@
+# Python caches Blender and py_compile write beside the scripts
+__pycache__/
+*.pyc

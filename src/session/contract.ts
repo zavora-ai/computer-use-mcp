@@ -15,7 +15,9 @@
  * first refusal even when a working route existed, and reported success for clicks nothing had confirmed.
  */
 
+import { release as osRelease } from 'node:os'
 import { callMutates, getToolMeta } from '../tool-catalog.js'
+import { APP_PROTECTION_OVERRIDE_SETTINGS, hasAppProtectionOverride } from './macos-grants.js'
 import type { ToolResult } from '../result.js'
 
 export type Effect = 'verified' | 'changed' | 'no_visible_change' | 'unverified'
@@ -34,6 +36,10 @@ export interface ActionContract {
   next_call?: NextCall
   /** 8.0: with `verify`, where the target changed and by how much (window points). */
   change?: Record<string, unknown>
+  /** 8.0: a likely reason an action changed nothing (macOS 27.3's per-app grant). */
+  possible_cause?: string
+  /** 8.0: `type {check}`: whether the text was read back, and how. */
+  check?: Record<string, unknown>
 }
 
 export const HINT_MAX = 240
@@ -41,11 +47,14 @@ export const HINT_MAX = 240
 /** Whether a tool can be called in this session (its profile and platform); defaults to every catalog tool. */
 export type ToolAvailable = (tool: string) => boolean
 
-/** Tools whose next_call may be suggested: never one that changes anything, and one this session can call. */
+/**
+ * Calls that may be suggested: never one that changes anything, and one this session can call. A read-only mode of a
+ * tool that can change things counts (8.0: `status_items {}`, `notification {action: "list"}`, `system_settings {}`).
+ */
 function safe(call: NextCall | undefined, available: ToolAvailable = () => true): NextCall | undefined {
   if (!call) return undefined
   const meta = getToolMeta(call.tool)
-  return meta && !meta.mutates && available(call.tool) ? call : undefined
+  return meta && !callMutates(call.tool, call.arguments) && available(call.tool) ? call : undefined
 }
 
 function clip(text: string): string {
@@ -59,7 +68,7 @@ const INPUT_TOOLS = new Set([
 ])
 const ACCESSIBILITY_TOOLS = new Set(['click_element', 'set_value', 'press_button', 'select_menu_item', 'fill_form'])
 const WINDOW_TOOLS = new Set([
-  'open_application', 'activate_app', 'activate_window', 'hide_app', 'unhide_app', 'resize_window',
+  'open_application', 'activate_app', 'activate_window', 'hide_app', 'unhide_app', 'resize_window', 'arrange_windows',
   'create_agent_space', 'move_window_to_space', 'remove_window_from_space', 'destroy_space',
 ])
 
@@ -311,6 +320,254 @@ export const REFUSALS: Readonly<Record<string, RefusalAdvice>> = {
     hint: 'The person has the desktop to finish something only they should do. Wait until control_status says running, then look before acting.',
     next: () => controlStatus,
   },
+  touch_unsupported: {
+    hint: 'No touch route here (macOS has none; on Linux /dev/uinput must be writable). Use the app\'s keyboard or scroll equivalent.',
+    next: () => ({ tool: 'doctor', arguments: {} }),
+  },
+  would_take_over: {
+    hint: 'Background mode: this would take the person\'s screen (activate an app, move the pointer, post hardware input). Use the route next_call names, hand the step to the person, or ask them to allow foreground mode.',
+    next: () => ({ tool: 'set_mode', arguments: {} }),
+  },
+  agent_display_unsupported: {
+    hint: 'No agent display on this system (the message says why). Background mode works without taking the person\'s screen.',
+    next: () => ({ tool: 'set_mode', arguments: {} }),
+  },
+  agent_display_unavailable: {
+    hint: 'The agent display could not start; the remediation names what to install. Background mode works meanwhile.',
+    next: () => ({ tool: 'doctor', arguments: {} }),
+  },
+  mode_locked: {
+    hint: 'The operator keeps this session in background mode. Work through accessibility and per-process input, or hand steps to the person.',
+    next: () => controlStatus,
+  },
+  desktop_handed_off: {
+    hint: 'The desktop was handed between agents on this machine. control_status shows who has it; hand_off {action: "claim"} takes it if it was offered to you.',
+    next: () => controlStatus,
+  },
+  handoff_not_for_you: {
+    hint: 'The desktop was offered to another agent by name. Wait for it, or ask the person.',
+    next: () => controlStatus,
+  },
+  handoff_local_only: {
+    hint: 'The desktop is handed only between MCP clients on this machine.',
+    next: () => controlStatus,
+  },
+  handoff_unavailable: {
+    hint: 'Hand-off between agents needs the session lock, which is off here. Coordinate in the conversation instead.',
+    next: () => controlStatus,
+  },
+  drop_refused: {
+    hint: 'The point you dropped on took nothing. Look: drop on the app\'s drop area (an attachment well, an upload box, a folder), or use its own upload or attach command.',
+    next: (args) => ({ tool: 'screenshot', arguments: targetArgs(args) }),
+  },
+  drop_not_started: {
+    hint: 'The drag never started: the press did not reach the drag source. Pass a from point on a clear part of the screen and retry once.',
+    next: (args) => ({ tool: 'screenshot', arguments: targetArgs(args) }),
+  },
+  drag_source_unavailable: {
+    hint: 'The drag source could not be built or started (it needs the Xcode Command Line Tools). Attach the file through the app\'s own command instead.',
+    next: () => ({ tool: 'doctor', arguments: {} }),
+  },
+  file_not_found: {
+    hint: 'No file is at that path. Check it (an absolute path) before trying again.',
+    next: () => undefined,
+  },
+  recording_active: {
+    hint: 'A recording is already running. Stop it with record_screen {action: "stop"} before starting another.',
+    next: () => ({ tool: 'record_screen', arguments: { action: 'status' } }),
+  },
+  not_recording: {
+    hint: 'Nothing is being recorded. record_screen {action: "start"} starts a recording.',
+    next: () => ({ tool: 'record_screen', arguments: { action: 'status' } }),
+  },
+  recording_refused: {
+    hint: 'That window belongs to a credential manager and is never recorded. Record another window or the display (it leaves them out).',
+    next: () => ({ tool: 'list_windows', arguments: {} }),
+  },
+  recorder_unavailable: {
+    hint: 'The recorder could not be built or started; the remediation says what is missing. doctor reports the capture helper the same way.',
+    next: () => ({ tool: 'doctor', arguments: {} }),
+  },
+  recorder_failed: {
+    hint: 'The recorder stopped before it started recording; the message says why. A closed window ends a window recording too.',
+    next: () => ({ tool: 'record_screen', arguments: { action: 'status' } }),
+  },
+  stale_ref: {
+    hint: 'That ref no longer matches a control where it was. Observe the window again and use a current ref.',
+    next: (args) => ({ tool: 'observe', arguments: targetArgs(args) }),
+  },
+  drag_and_drop_session: {
+    hint: 'A drag from a background (pid) delivery never drops. Drag with delivery hid while the app is in front.',
+    next: (args) => ({ tool: 'screenshot', arguments: targetArgs(args) }),
+  },
+  // 8.0 (dock): the Dock, the taskbar, the panel.
+  dock_unsupported: {
+    hint: 'This desktop does not let a program make that change (the message says why). Tell the person, or hand_off for them to do it.',
+    next: (args, _tool, payload) => typeof args.app === 'string' && /person/.test(String(payload.message ?? ''))
+      ? { tool: 'hand_off', arguments: { message: `Please ${args.action === 'unpin' ? 'unpin' : 'pin'} ${args.app} for me: the system does not let a program do it.` } }
+      : controlStatus,
+  },
+  dock_failed: {
+    hint: 'The desktop refused the change or could not be read (the message has its words). Read it again with dock {action: "get"} before retrying.',
+    next: () => controlStatus,
+  },
+  not_pinned: {
+    hint: 'That app is not pinned, so there was nothing to unpin. dock {action: "get"} lists what is pinned.',
+    next: () => controlStatus,
+  },
+  // 8.0 (system keys): a key this platform has no event for, a chord that is the person's, a press that failed.
+  system_key_unavailable: {
+    hint: 'This platform has no such key or shortcut; the message says what does the job here.',
+    next: () => controlStatus,
+  },
+  key_refused: {
+    hint: 'That chord ends or leaves the person\'s session, or only the person may press it. Ask them if it is needed.',
+    next: (args) => ({ tool: 'hand_off', arguments: { message: `Please press ${typeof args.text === 'string' ? args.text : 'the keys'} yourself if you want it: I may not.` } }),
+  },
+  system_key_failed: {
+    hint: 'The system refused the key or the command (its words are in the message). Do not retry blindly.',
+    next: () => controlStatus,
+  },
+  // 8.0 (desktop extras): opening files and links, default apps, the clipboard, notifications, status icons, the disk.
+  disk_full: {
+    hint: 'Too little space is free for a recording. Tell the person; they can free space or point COMPUTER_USE_RECORDING_DIR at another disk.',
+    next: () => controlStatus,
+  },
+  option_not_found: {
+    hint: 'That is not one of the choices here; options in the reply lists them (pass an id or a name).',
+    next: () => ({ tool: 'system_settings', arguments: {} }),
+  },
+  unknown_type: {
+    hint: 'The system knows no such file type or link scheme. Name an extension (pdf), a MIME type (application/pdf) or a scheme (mailto:).',
+    next: () => controlStatus,
+  },
+  would_run_code: {
+    hint: 'Opening that file would run code. Use run_script, held to its approval rules, or open_application with bundle_id for an app.',
+    next: () => controlStatus,
+  },
+  scheme_refused: {
+    hint: 'Links of that kind can make an app act, so they are not opened. http, https and mailto open; the operator can allow more.',
+    next: () => controlStatus,
+  },
+  open_failed: {
+    hint: 'The system would not open it (its words are in the message). Check the path, and that the app can open that kind of file.',
+    next: () => controlStatus,
+  },
+  clipboard_failed: {
+    hint: 'The clipboard could not be read or written (the message has the system\'s words). Retry once; on Linux check wl-clipboard or xclip.',
+    next: () => controlStatus,
+  },
+  not_an_image: {
+    hint: 'That file is not an image the system can read. Pass a PNG, JPEG, GIF, TIFF, BMP, HEIC or WebP file.',
+    next: () => controlStatus,
+  },
+  notification_failed: {
+    hint: 'The notification could not be sent or read (the message has the system\'s words).',
+    next: () => controlStatus,
+  },
+  notifications_unsupported: {
+    hint: 'This system keeps other apps\' notifications from this server; it can only send them. Ask the person what a notification said.',
+    next: () => controlStatus,
+  },
+  notification_not_found: {
+    hint: 'That notification is no longer on screen (banners leave after a few seconds). List them again.',
+    next: () => ({ tool: 'notification', arguments: { action: 'list' } }),
+  },
+  no_such_button: {
+    hint: 'The notification has no button by that label; buttons in the reply lists the ones it has.',
+    next: () => ({ tool: 'notification', arguments: { action: 'list' } }),
+  },
+  status_items_unsupported: {
+    hint: 'This desktop shows no status icons a program can reach (the message says why).',
+    next: () => controlStatus,
+  },
+  status_items_failed: {
+    hint: 'The status icon could not be read or pressed (the message has the reason). List them again before retrying.',
+    next: () => ({ tool: 'status_items', arguments: {} }),
+  },
+  status_item_not_found: {
+    hint: 'No status icon by that id or name; names in the reply lists them.',
+    next: () => ({ tool: 'status_items', arguments: {} }),
+  },
+  status_item_moved: {
+    hint: 'The status icons changed since they were listed. List them again and use the new id.',
+    next: () => ({ tool: 'status_items', arguments: {} }),
+  },
+  ambiguous_item: {
+    hint: 'Several match; pass one of the ids in matches.',
+    next: () => controlStatus,
+  },
+  menu_item_not_found: {
+    hint: 'The menu has no item by that label; available lists what it has. Labels match without case; keep any ellipsis (…).',
+    next: () => ({ tool: 'status_items', arguments: {} }),
+  },
+  menu_item_disabled: {
+    hint: 'That item is greyed out, so pressing it does nothing. Something else must happen first.',
+    next: () => controlStatus,
+  },
+  no_submenu: {
+    hint: 'That item opens no submenu, so the rest of path cannot be reached. Shorten path.',
+    next: () => controlStatus,
+  },
+  // 8.0 (desktop controls): the trash, shortcuts, system settings.
+  settings_unsupported: {
+    hint: 'This system has no public route for that (the message says why). Tell the person, or hand_off for them to do it.',
+    next: () => controlStatus,
+  },
+  settings_failed: {
+    hint: 'The system refused the change or could not be read (its words are in the message). Read the settings again before retrying.',
+    next: () => controlStatus,
+  },
+  shortcut_not_found: {
+    hint: 'No shortcut by that name; available lists the shortcuts there are. If none fits, ask the person to make one.',
+    next: () => controlStatus,
+  },
+  shortcut_failed: {
+    hint: 'The shortcut ran and failed (its words are in the message). Do not retry blindly: tell the person.',
+    next: () => controlStatus,
+  },
+  trash_failed: {
+    hint: 'The trash refused it (the system\'s words are in the message). Check the path, and whether the person may change it.',
+    next: () => controlStatus,
+  },
+  restore_failed: {
+    hint: 'The item could not be moved back (the system\'s words are in the message). It is still in the trash.',
+    next: () => controlStatus,
+  },
+  not_in_trash: {
+    hint: 'Nothing in the trash came from that path. On macOS only what this server trashed can be put back; Finder\'s Put Back does the rest.',
+    next: (args, _tool, payload) => typeof args.path === 'string' && /Put Back/.test(String(payload.message ?? ''))
+      ? { tool: 'hand_off', arguments: { message: `Please put ${args.path} back from the Trash (select it in the Trash, then File > Put Back).` } }
+      : controlStatus,
+  },
+  already_exists: {
+    hint: 'Something is already there. Pass overwrite: true only if replacing it is what the person wants; otherwise pick another place.',
+    next: () => controlStatus,
+  },
+  automation_denied: {
+    hint: 'macOS asks before one app controls another, and this app was refused. The person allows it in System Settings > Privacy & Security > Automation.',
+    next: () => controlStatus,
+  },
+  not_found: {
+    hint: 'Nothing by that name or at that path (the message says which). Check the name, or list what there is first.',
+    next: () => controlStatus,
+  },
+  confirmation_declined: {
+    hint: 'The person did not confirm this action, so nothing happened. Do not retry it; tell them, or ask what to do instead.',
+    next: () => controlStatus,
+  },
+  confirmation_timeout: {
+    hint: 'Nobody confirmed this action in time, so nothing happened. The person may be away: ask again later, or in the conversation.',
+    next: () => controlStatus,
+  },
+  confirmation_unavailable: {
+    hint: 'This control needs the person\'s confirmation and there is no status card or elicitation to ask on. Ask in the conversation.',
+    next: () => controlStatus,
+  },
+  waiting_for_answer: {
+    hint: 'A question is on the status card. Wait for the ask_person result, then look before acting.',
+    next: () => controlStatus,
+  },
   // 8.0 (P2-11): replaying recorded steps.
   expect_failed: {
     hint: 'A run_steps step ran but its expect did not hold; the steps before it ran. Look at the current state, fix that one step, then continue from the next.',
@@ -332,6 +589,22 @@ export const REFUSALS: Readonly<Record<string, RefusalAdvice>> = {
   blender_bridge_busy: {
     hint: 'Blender did not answer in time: its main thread is busy (a long operation, a render, a very large mesh). Wait and ask again, and ask for less on a large mesh (a smaller grid, no self_intersections).',
     next: () => wait(2),
+  },
+  sculpt_context_changed: {
+    hint: 'Read blender_state again for the window, object, brush and view before projecting a new stroke.',
+    next: (args) => ({ tool: 'screenshot', arguments: targetArgs(args) }),
+  },
+  sculpt_target_missed: {
+    hint: 'Project a fresh starting point and check the visible hit inside the intended group or world sphere.',
+    next: (args) => ({ tool: 'screenshot', arguments: targetArgs(args) }),
+  },
+  sculpt_check_failed: {
+    hint: 'Inspect intended and protected displacement and the restoration result. Remeasure and adjust the brush before the next stroke.',
+    next: (args) => ({ tool: 'screenshot', arguments: targetArgs(args) }),
+  },
+  sculpt_surface_stale: {
+    hint: 'Inspect mode, dynamic topology and modifier levels. Re-register the edit on a readable fixed-topology sculpt surface.',
+    next: (args) => ({ tool: 'screenshot', arguments: targetArgs(args) }),
   },
   no_viewport: {
     hint: 'That Blender window shows no 3D viewport with that index (or Blender runs in the background). Look at the window, open a 3D Viewport in it, or pass another window or viewport index.',
@@ -412,6 +685,14 @@ function rewriteJson(result: ToolResult, payload: Record<string, unknown>): Tool
   return { ...result, content, structuredContent: payload }
 }
 
+/** 8.0: add fields to a reply (a JSON reply gains them; a text reply gains them in a trailing JSON block). */
+export function addResultFields(result: ToolResult, fields: Record<string, unknown>): ToolResult {
+  const payload = firstJson(result)
+  if (payload && !Array.isArray(payload)) return rewriteJson(result, { ...payload, ...fields })
+  const { content, merged, message } = appendJsonBlock(result, fields)
+  return { ...result, content, structuredContent: { message, ...merged } }
+}
+
 /** Add the table's hint and next_call to a refusal, unless it already carries its own. */
 export function withRefusalAdvice(tool: string, args: Record<string, unknown>, result: ToolResult, available?: ToolAvailable): ToolResult {
   const payload = firstJson(result)
@@ -458,6 +739,12 @@ export function applyContract(
     contract.hint = EFFECT_HINTS[contract.effect] ?? base.hint
   }
   if (contract.hint) contract.hint = clip(contract.hint)
+  // 8.0: on macOS 27.3 the person chooses which apps the host may control, and input to an app not chosen is expected to
+  // be dropped. Not yet seen on a 27.3 machine, so an action that changed nothing names it as a possible cause.
+  if (contract.effect === 'no_visible_change' && platform === 'darwin' && appProtectionOverride()) {
+    const app = typeof args.target_app === 'string' && args.target_app ? args.target_app : 'the target app'
+    contract.possible_cause = `On macOS 27.3 and later the host may control only the apps the person chose: ${APP_PROTECTION_OVERRIDE_SETTINGS} > Choose Apps. If ${app} is not there, macOS drops this input.`
+  }
   const next = safe(contract.next_call, available)
   if (next) contract.next_call = next
   else delete contract.next_call
@@ -466,6 +753,13 @@ export function applyContract(
   // A plain-text reply keeps its text first; the contract follows as a JSON block and as structuredContent.
   const { content, merged, message } = appendJsonBlock(rest, { ...contract })
   return { ...rest, content, structuredContent: { message, ...merged } }
+}
+
+let darwinRelease: string | undefined
+/** Whether this Mac has the per-app automation grant; `COMPUTER_USE_TEST_DARWIN_RELEASE` stands in for os.release() in tests. */
+function appProtectionOverride(): boolean {
+  darwinRelease ??= osRelease()
+  return hasAppProtectionOverride(process.env.COMPUTER_USE_TEST_DARWIN_RELEASE ?? darwinRelease)
 }
 
 const EFFECT_HINTS: Partial<Record<Effect, string>> = {

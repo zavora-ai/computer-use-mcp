@@ -6,7 +6,7 @@ export async function handleCoreTool(
   tool: string,
   args: Record<string, unknown>,
   context: {
-    runDoctor(includeRemediation: boolean): Promise<Record<string, unknown>>
+    runDoctor(includeRemediation: boolean, extra?: { fix?: boolean; live?: boolean; bundle?: boolean }): Promise<Record<string, unknown>>
     policyStatus(): Record<string, unknown>
     pointer: VirtualPointerController
     /** 7.6.1: the operator control state (pause, stop, the status card). */
@@ -14,7 +14,7 @@ export async function handleCoreTool(
   },
 ): Promise<ToolResult | undefined> {
   if (tool === 'doctor') {
-    return okJson(await context.runDoctor(args.include_remediation !== false))
+    return okJson(await context.runDoctor(args.include_remediation !== false, { fix: args.fix === true, live: args.live === true, bundle: args.bundle === true }))
   }
   if (tool === 'policy_status') return okJson(context.policyStatus())
   if (tool === 'control_status') return okJson(context.controlStatus?.() ?? { state: 'running', reason: null, card: { enabled: false, presenter: 'none', launched: false } })

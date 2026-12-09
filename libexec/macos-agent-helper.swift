@@ -54,7 +54,7 @@ func option(_ name: String, in args: [String]) -> String? {
 
 func flag(_ name: String, in args: [String]) -> Bool { args.contains(name) }
 
-/// 7.8.1: `capture --cursor` draws the pointer into this capture (ScreenCaptureKit's own cursor, as the person sees it).
+/// 8.0: `capture --cursor` draws the pointer into this capture (ScreenCaptureKit's own cursor, as the person sees it).
 var captureShowsCursor = false
 
 func frameDict(_ rect: CGRect) -> [String: Double] {
@@ -143,7 +143,7 @@ func captureWindow(id: UInt32, width: Int?, scale userScale: Double?, minPixelSc
     config.ignoreShadowsSingleWindow = true
     config.captureResolution = .best
     let image = try await withSckTimeout(10, "capture the window") { try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) }
-    // 7.8.1: for some secondary windows ScreenCaptureKit draws another surface into the buffer. Blender's file browser
+    // 8.0: for some secondary windows ScreenCaptureKit draws another surface into the buffer. Blender's file browser
     // (a 1060x632 window) came back as its 1280x922 main window shrunk to fit, so every box and click mapped from it
     // landed somewhere else. A window fills its buffer up to its rounded corners; a letterboxed one leaves an edge
     // transparent. Then capture the screen area of that window alone, which maps exactly by construction.
@@ -164,7 +164,7 @@ func captureWindow(id: UInt32, width: Int?, scale userScale: Double?, minPixelSc
     return WindowImage(image: image, scale: Double(image.width) / max(1, Double(rect.width)), frame: window.frame)
 }
 
-/// 7.8.1: is an edge's midpoint fully transparent? A captured window is opaque there (only its corners are rounded off);
+/// 8.0: is an edge's midpoint fully transparent? A captured window is opaque there (only its corners are rounded off);
 /// ScreenCaptureKit's scale-to-fit leaves a transparent margin when the surface it drew is not the window's shape.
 func isLetterboxed(_ image: CGImage) -> Bool {
     let width = image.width, height = image.height
@@ -253,6 +253,35 @@ func captureWindowChecked(id: UInt32, width: Int?, scale: Double?, minPixelScale
         return try await captureWindow(id: id, width: width, scale: scale, minPixelScale: minPixelScale)
     }
     throw HelperError(code: "sck_unavailable", message: "SCScreenshotManager needs macOS 14 or later")
+}
+
+/// 8.0 (roadmap 21a): `--mask x,y,w,h;...` in screen points: rectangles painted black before anything is encoded or
+/// read, so a password field's dots (or a field that shows its secret) never leave the helper.
+func parseMask(_ text: String?) -> [CGRect] {
+    guard let text, !text.isEmpty else { return [] }
+    return text.split(separator: ";").compactMap { part in
+        let n = part.split(separator: ",").compactMap { Double($0) }
+        return n.count == 4 && n[2] > 0 && n[3] > 0 ? CGRect(x: n[0], y: n[1], width: n[2], height: n[3]) : nil
+    }
+}
+
+func masked(_ captured: WindowImage, _ rects: [CGRect]) -> WindowImage {
+    guard !rects.isEmpty else { return captured }
+    let image = captured.image
+    let width = image.width, height = image.height
+    guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return captured }
+    context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    context.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+    let s = captured.scale
+    for rect in rects {
+        // Screen points to image pixels; CoreGraphics draws from the bottom-left.
+        let x = (rect.minX - captured.frame.minX) * s, y = (rect.minY - captured.frame.minY) * s
+        let pixels = CGRect(x: x - 2, y: Double(height) - (y + rect.height * s) - 2, width: rect.width * s + 4, height: rect.height * s + 4)
+        context.fill(pixels)
+    }
+    guard let out = context.makeImage() else { return captured }
+    return WindowImage(image: out, scale: captured.scale, frame: captured.frame)
 }
 
 func encode(_ image: CGImage, to path: String, format: String, quality: Double) throws -> Data {
@@ -743,6 +772,7 @@ func runCommand(_ args: [String]) async throws -> [String: Any] {
         } else {
             throw usage("capture needs --window <id> or --display <id|main>")
         }
+        captured = masked(captured, parseMask(option("--mask", in: args)))
         if let region { captured = try crop(captured, to: region) }
         // 7.8: --diff compares this capture with the previous one of the same source (the live watcher); with
         // --skip-unchanged an unchanged capture is not encoded at all.
@@ -784,7 +814,7 @@ func runCommand(_ args: [String]) async throws -> [String: Any] {
         var result: [String: Any] = [:]
         let image: CGImage
         if let idText = option("--window", in: args), let id = UInt32(idText) {
-            let captured = try await captureWindowChecked(id: id, width: nil, scale: nil, minPixelScale: 2)
+            let captured = masked(try await captureWindowChecked(id: id, width: nil, scale: nil, minPixelScale: 2), parseMask(option("--mask", in: args)))
             image = captured.image
             if let points = region {
                 let s = captured.scale

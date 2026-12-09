@@ -171,7 +171,10 @@ mod macos {
         let _: () = msg_send![panel, setReleasedWhenClosed: NO];
         let _: () = msg_send![panel, setHidesOnDeactivate: NO];
         let _: () = msg_send![panel, setCanHide: NO];
-        let _: () = msg_send![panel, setSharingType: NS_WINDOW_SHARING_NONE];
+        // 8.0 (v8 plan 29): COMPUTER_USE_POINTER_CAPTURABLE=true lets a screen recording show the pointer (read-only
+        // sharing); the agent's own captures still leave it out (the helper drops this process's shielding windows).
+        let sharing: u64 = if super::pointer_capturable() { 1 } else { NS_WINDOW_SHARING_NONE };
+        let _: () = msg_send![panel, setSharingType: sharing];
         let behavior = COLLECTION_BEHAVIOR_ALL_SPACES
             | COLLECTION_BEHAVIOR_STATIONARY
             | COLLECTION_BEHAVIOR_IGNORES_CYCLE
@@ -237,7 +240,7 @@ mod macos {
                 "nonActivating": true,
                 "alwaysOnTop": true,
                 "clickThrough": true,
-                "excludedFromCapture": true
+                "excludedFromCapture": !super::pointer_capturable()
             }),
             None => serde_json::json!({
                 "supported": true,
@@ -247,7 +250,7 @@ mod macos {
                 "nonActivating": true,
                 "alwaysOnTop": true,
                 "clickThrough": true,
-                "excludedFromCapture": true
+                "excludedFromCapture": !super::pointer_capturable()
             }),
         }
     }
@@ -458,7 +461,8 @@ mod win {
                 if !hwnd.0.is_null() {
                     let _ = SetLayeredWindowAttributes(hwnd, COLOR_KEY, 0, LWA_COLORKEY);
                     // The pointer is for the person; captures (desktop duplication, BitBlt, Graphics Capture) skip it.
-                    let excluded = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE).is_ok();
+                    // 8.0 (v8 plan 29): COMPUTER_USE_POINTER_CAPTURABLE=true leaves it in captures, for a recording.
+                    let excluded = !super::pointer_capturable() && SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE).is_ok();
                     let _ = ShowWindow(hwnd, SW_HIDE);
                     let mut state = OVERLAY.lock().unwrap();
                     state.hwnd = hwnd.0 as isize;
@@ -598,4 +602,10 @@ mod win {
         start_overlay_thread();
         Ok(status_json())
     }
+}
+
+/// 8.0 (v8 plan 29): whether the pointer overlay may appear in screen captures and recordings (off by default).
+#[allow(dead_code)]
+fn pointer_capturable() -> bool {
+    std::env::var("COMPUTER_USE_POINTER_CAPTURABLE").map(|value| value == "true" || value == "1").unwrap_or(false)
 }

@@ -9,7 +9,7 @@
 #     ~/.computer-use-mcp/blender-bridge/<pid>.json (mode 0600; COMPUTER_USE_BLENDER_BRIDGE_DIR names another folder)
 #     and removes the file when Blender exits.
 #   - Requests are JSON lines: {"id", "token", "command", "args"}. Every request carries the token. The commands are a
-#     fixed set (status, view, locate, measure) with typed arguments checked here.
+#     fixed set (status, view, locate, measure, state, stroke_probe) with arguments checked here.
 #   - The socket thread only checks the token and queues the request. The work runs on Blender's main thread from a
 #     bpy.app.timers timer, because bpy is not safe to read from another thread.
 #
@@ -22,7 +22,7 @@
 bl_info = {
     "name": "Computer Use Bridge",
     "author": "Zavora Technologies",
-    "version": (0, 1, 0),
+    "version": (0, 2, 0),
     "blender": (4, 2, 0),
     "location": "No interface: listens on 127.0.0.1 while enabled",
     "description": "Read-only answers about the view and the mesh for a computer-use agent (computer-use-mcp)",
@@ -300,6 +300,147 @@ def _lag(found):
     return reasons
 
 
+def _surface(window, obj, source):
+    if source not in ("base", "evaluated"):
+        raise BridgeError("bad_arguments", "surface must be base or evaluated")
+    lag = _lag(obj)
+    if source == "base":
+        if any(m.show_viewport and m.type != "MULTIRES" for m in obj.modifiers):
+            lag.append("modifiers")
+        return obj, {"source": source, "current": not lag, "lag": lag}
+    # In ordinary Sculpt Mode Blender updates the original vertex buffer immediately; the evaluated
+    # copy can retain pre-stroke positions until saving or leaving the mode (live 5.3 fish trial).
+    if obj.mode == "SCULPT" and not lag and not any(m.show_viewport for m in obj.modifiers):
+        return obj, {"source": "sculpt_mesh", "current": True, "lag": [], "multires_levels": []}
+    evaluated = obj.evaluated_get(window.view_layer.depsgraph)
+    # Sculpt PBVH grids and live BMesh edits can be ahead of the dependency graph.
+    uncertain = [reason for reason in lag if reason in ("edit_mode", "dyntopo")]
+    levels = [m.sculpt_levels if obj.mode == "SCULPT" else m.levels for m in obj.modifiers
+              if m.type == "MULTIRES" and m.show_viewport]
+    if obj.mode == "SCULPT" and (obj.data.shape_keys or any(m.show_viewport for m in obj.modifiers)):
+        uncertain.append("sculpt_evaluated_cache")
+    if any(levels) and len(evaluated.data.polygons) <= len(obj.data.polygons):
+        uncertain.append("multires_grid_unavailable")
+    return evaluated, {"source": source, "current": not uncertain, "lag": uncertain, "multires_levels": levels}
+
+
+def _topology(found, start, total, corner):
+    return (found.data.name, len(found.data.vertices), len(found.data.edges), len(start),
+            zlib.crc32(total), zlib.crc32(corner))
+
+
+def _brush_state(window, mode):
+    settings = window.scene.tool_settings
+    paint = {"SCULPT": settings.sculpt, "TEXTURE_PAINT": settings.image_paint,
+             "VERTEX_PAINT": settings.vertex_paint, "WEIGHT_PAINT": settings.weight_paint}.get(mode)
+    brush = getattr(paint, "brush", None)
+    if not brush:
+        return None
+    unified = getattr(paint, "unified_paint_settings", getattr(settings, "unified_paint_settings", None))
+    effective = {}
+    for field in ("size", "strength", "color", "unprojected_size", "use_locked_size"):
+        toggle = "use_unified_" + ("size" if field in ("unprojected_size", "use_locked_size") else field)
+        shared = getattr(brush, toggle) if hasattr(brush, toggle) else getattr(unified, toggle, False)
+        value = getattr(unified if shared else brush, field, None)
+        effective.update({field: {"source": "unified" if shared else "brush",
+                                  "value": _vec(value) if field == "color" and value is not None else value}})
+    texture = brush.texture
+    return {"name": brush.name, "effective": effective, "front_faces_only": brush.use_frontface,
+            "type": getattr(brush, "sculpt_brush_type", None) if mode == "SCULPT" else getattr(brush, "image_brush_type", None),
+            "stroke_method": brush.stroke_method, "spacing": brush.spacing, "direction": brush.direction,
+            "pressure_size": brush.use_pressure_size, "pressure_strength": brush.use_pressure_strength,
+            "texture": texture.name if texture else None, "mapping": brush.texture_slot.map_mode,
+            "texture_image": getattr(getattr(texture, "image", None), "name", None),
+            "texture_scale": _vec(brush.texture_slot.scale), "hardness": getattr(brush, "hardness", None),
+            "falloff": getattr(brush, "curve_distance_falloff_preset", getattr(brush, "curve_preset", None))}
+
+
+def _local_intersections(world, start, total, corner, bounds):
+    if len(bounds) != 2 or any(a >= b for a, b in zip(*bounds)):
+        raise BridgeError("bad_arguments", "collision_region needs world min and max corners")
+    if not len(start):
+        return {"checked": True, "candidate_faces": 0, "crossing_pairs": 0}
+    # Include every polygon whose box touches the requested feature, including large crossing polygons
+    # with no vertex inside. Reindex only these faces before constructing the local BVH.
+    vertices = world[corner]
+    low = np.minimum.reduceat(vertices, start, axis=0)
+    high = np.maximum.reduceat(vertices, start, axis=0)
+    ids = np.flatnonzero(np.all(high >= bounds[0], axis=1) & np.all(low <= bounds[1], axis=1))
+    if len(ids) > 50000:
+        return {"checked": False, "candidate_faces": len(ids), "reason": "narrow the box to at most 50000 faces"}
+    if len(ids) < 2:
+        return {"checked": True, "candidate_faces": len(ids), "crossing_pairs": 0}
+    corners = np.concatenate([corner[start[i]:start[i]+total[i]] for i in ids])
+    local, indices = np.unique(corners, return_inverse=True)
+    sizes = total[ids]
+    offsets = np.cumsum(sizes) - sizes
+    polygons = _polygons(offsets, sizes, indices)
+    tree = BVHTree.FromPolygons(world[local].tolist(), polygons)
+    crossing = [(a, b) for a, b in tree.overlap(tree) if a < b and set(polygons[a]).isdisjoint(polygons[b])]
+    return {"checked": True, "candidate_faces": len(ids), "crossing_pairs": len(crossing),
+            "face_pair_samples": [[int(ids[a]), int(ids[b])] for a, b in crossing[:FOLD_SAMPLES]]}
+
+
+def _values(collection, property_name, dtype, size=1):
+    values = np.empty(len(collection) * size, dtype=dtype)
+    collection.foreach_get(property_name, values)
+    return values
+
+
+def _attribute_summary(mesh, name, dtype):
+    attribute = mesh.attributes.get(name)
+    if not attribute or not len(attribute.data):
+        return None
+    values = _values(attribute.data, "value", dtype)
+    return {"domain": attribute.domain, "nonzero": int(np.count_nonzero(values)),
+            "minimum": float(values.min()), "maximum": float(values.max()), "revision": zlib.crc32(values)}
+
+
+def _geometry_state(obj):
+    if not obj or obj.type != "MESH":
+        return None
+    mesh = obj.data
+    return {"vertices": len(mesh.vertices), "faces": len(mesh.polygons), "base_lag": _lag(obj),
+            "dyntopo": bool(obj.use_dynamic_topology_sculpting),
+            "symmetry": [obj.use_mesh_mirror_x, obj.use_mesh_mirror_y, obj.use_mesh_mirror_z],
+            "mask": _attribute_summary(mesh, ".sculpt_mask", np.float32),
+            "face_sets": _attribute_summary(mesh, ".sculpt_face_set", np.int32),
+            "topology_revision": [zlib.crc32(_values(mesh.loops, "vertex_index", np.int32)),
+                                  zlib.crc32(_values(mesh.polygons, "loop_total", np.int32))],
+            "groups": [g.name for g in list(obj.vertex_groups)[:MAX_NAMES]],
+            "modifiers": [{"type": m.type, "enabled": m.show_viewport,
+                           "sculpt_level": getattr(m, "sculpt_levels", None),
+                           "level": getattr(m, "levels", None)} for m in list(obj.modifiers)[:MAX_NAMES]]}
+
+
+def _paint_state(window, obj):
+    if not obj or obj.type != "MESH":
+        return None
+    paint = window.scene.tool_settings.image_paint
+    material = obj.active_material
+    images = list(material.texture_paint_images) if material else []
+    slot = material.paint_active_slot if material else -1
+    image = paint.canvas if paint.mode == "IMAGE" else (images[slot] if 0 <= slot < len(images) else None)
+    uv = obj.data.uv_layers.active
+    uv_data = _values(uv.uv, "vector", np.float32, 2).reshape(-1, 2) if uv else None
+    slots, counts = np.unique(_values(obj.data.polygons, "material_index", np.int32), return_counts=True)
+    return {"mode": paint.mode, "target": image.name if image else None, "target_size": list(image.size) if image else None,
+            "uv_bounds": None if uv_data is None or not len(uv_data) else [_vec(uv_data.min(0)), _vec(uv_data.max(0))],
+            "polygons_per_material": dict(zip(slots.tolist(), counts.tolist())),
+            "nodes": [n.type for n in material.node_tree.nodes][:MAX_NAMES] if material and material.node_tree else [],
+            "active_slot": obj.active_material_index,
+            "materials": [s.material.name if s.material else None for s in list(obj.material_slots)[:MAX_NAMES]],
+            "uv": obj.data.uv_layers.active.name if obj.data.uv_layers.active else None}
+
+
+def _object_state(obj):
+    if not obj:
+        return None
+    return {"name": obj.name, "type": obj.type, "location": _vec(obj.location), "rotation": _vec(obj.rotation_euler),
+            "dimensions": _vec(obj.dimensions), "scale": _vec(obj.scale),
+            "world_matrix": [_vec(row) for row in obj.matrix_world]}
+
+
 def _face_geometry(positions, start, total, corner):
     """Each face's centre and its (unnormalised) normal by Newell's method, from the positions just read."""
     faces = len(start)
@@ -333,6 +474,7 @@ class _Bridge:
         self.last_request = 0.0
         self.tree = None
         self.snapshots = {}
+        self.stroke_baseline = None
 
     # ── Commands (main thread) ───────────────────────────────────────────────
 
@@ -361,8 +503,48 @@ class _Bridge:
             "rays": rays,
         }
 
+    def state(self, args):
+        _only(args, ("window", "viewport", "parts", "object"))
+        window, index, count, views, chosen = _find_view(args)
+        frame = _frame(window, index, count, views, chosen)
+        parts = _names(args, "parts") or ["object", "brush", "geometry", "paint", "ui"]
+        _only(dict.fromkeys(parts), ("object", "brush", "geometry", "paint", "ui"))
+        name = _text(args, "object")
+        obj = window.view_layer.objects.get(name) if name else window.view_layer.objects.active
+        if name and obj is None:
+            raise BridgeError("object_not_found", "No object in this view layer has that name")
+        active = window.view_layer.objects.active
+        brush = _brush_state(window, frame["mode"])
+        geometry = _geometry_state(active)
+        # Include actual projection and process-local IDs; names can be reused after a file or object switch.
+        # Blender rewrites the inactive size representation on a stroke. Only the selected unit gates input.
+        guard_brush = dict(brush) if brush else None
+        if guard_brush:
+            fields = brush["effective"]
+            inactive = "unprojected_size" if fields["use_locked_size"]["value"] == "VIEW" else "size"
+            guard_brush.update({"effective": {key: value for key, value in fields.items() if key != inactive}})
+        context = [window.as_pointer(), views[chosen][2].as_pointer(), getattr(active, "session_uid", None),
+                   frame, [_vec(row, 9) for row in views[chosen][3].perspective_matrix],
+                   guard_brush, geometry, [_vec(row, 9) for row in active.matrix_world] if active else None]
+        out = {"frame": frame, "context_id": "%08x" % zlib.crc32(json.dumps(context, sort_keys=True).encode())}
+        if "object" in parts:
+            out.update({"object": _object_state(obj), "selected": [o.name for o in window.view_layer.objects
+                        if o.select_get(view_layer=window.view_layer)][:MAX_OBJECTS]})
+        if "brush" in parts:
+            out.update({"brush": brush})
+        if "geometry" in parts:
+            out.update({"geometry": geometry if obj == active else _geometry_state(obj)})
+        if "paint" in parts:
+            out.update({"paint": _paint_state(window, obj)})
+        if "ui" in parts:
+            out.update({"workspace": window.workspace.name,
+                        "areas": [{"type": a.type, "region": _rect(a), "tab": getattr(a.spaces.active, "context", None),
+                                   "regions": [{"type": r.type, "region": _rect(r)} for r in a.regions]}
+                                  for a in window.screen.areas]})
+        return out
+
     def locate(self, args):
-        _only(args, ("window", "viewport", "object", "objects", "at", "nearest", "vertex_groups"))
+        _only(args, ("window", "viewport", "object", "objects", "at", "nearest", "vertex_groups", "surface"))
         window, index, count, views, chosen = _find_view(args)
         region, region_3d = views[chosen][2], views[chosen][3]
         pixels = _points(args, "at", 2)
@@ -377,8 +559,9 @@ class _Bridge:
         if name is None and not (pixels or near or groups):
             return out
         found = _mesh_object(window, name)
+        found, source = _surface(window, found, args.get("surface", "base"))
         positions, start, total, corner = _read_mesh(found)
-        out.update({"object": found.name, "positions": {"current": not _lag(found), "lag": _lag(found)},
+        out.update({"object": found.name, "positions": source,
                     "counts": {"vertices": len(positions), "faces": len(start)}})
         if pixels or near:
             if not len(start):
@@ -392,10 +575,11 @@ class _Bridge:
         return out
 
     def measure(self, args):
-        _only(args, ("window", "viewport", "object", "depth", "folds", "self_intersections", "changed", "keep_baseline"))
+        _only(args, ("window", "viewport", "object", "depth", "folds", "self_intersections", "changed", "keep_baseline", "surface", "collision_region"))
         window, index, count, views, chosen = _find_view(args)
         region, region_3d = views[chosen][2], views[chosen][3]
         found = _mesh_object(window, _text(args, "object"))
+        found, source = _surface(window, found, args.get("surface", "base"))
         positions, start, total, corner = _read_mesh(found)
         world = _world(found, positions) if len(positions) else np.zeros((1, 3))
         out = {
@@ -403,11 +587,14 @@ class _Bridge:
             "object": found.name,
             "mode": found.mode,
             "counts": {"vertices": len(positions), "edges": len(found.data.edges), "faces": len(start)},
-            "positions": {"current": not _lag(found), "lag": _lag(found)},
+            "positions": source,
             "modifiers": [modifier.type for modifier in found.modifiers][:MAX_NAMES],
             "bounds": _box(world, region, region_3d),
             "origin": _vec(found.matrix_world.translation),
         }
+        if "collision_region" in args:
+            out.update({"local_intersections": _local_intersections(world, start, total, corner,
+                                                                    _points(args, "collision_region", 3))})
         depth = args.get("depth")
         wants_overlap = _flag(args, "self_intersections", False)
         tree = None
@@ -422,9 +609,116 @@ class _Bridge:
             out.update({"folds": self._folds(found, tree, positions, start, total, corner, region, region_3d,
                                              wants_overlap)})
         if _flag(args, "changed", True):
-            out.update({"changed": self._changed(found, positions, len(start), _flag(args, "keep_baseline", False),
+            out.update({"changed": self._changed(found, positions, _topology(found, start, total, corner), source["source"], _flag(args, "keep_baseline", False),
                                                  region, region_3d)})
         return out
+
+    def stroke_probe(self, args):
+        """Read a fixed-topology native stroke against an isolated baseline. All distances are world units."""
+        _only(args, ("window", "viewport", "phase", "baseline", "context_id", "at", "groups", "spheres"))
+        phase = args.get("phase")
+        baseline = self.stroke_baseline
+        if phase in ("compare", "release"):
+            if not baseline or _text(args, "baseline") != baseline["id"]:
+                raise BridgeError("stroke_baseline_lost", "This measurement baseline expired or was replaced")
+            if phase == "release":
+                self.stroke_baseline = None
+                return {"released": True}
+            self.stroke_baseline["touched"] = time.monotonic()
+        elif phase != "begin":
+            raise BridgeError("bad_arguments", "phase must be begin, compare or release")
+
+        where = {k: args[k] for k in ("window", "viewport") if k in args}
+        state = self.state(dict(where, parts=["brush"]))
+        if state["context_id"] != args.get("context_id") or state["frame"]["mode"] != "SCULPT":
+            raise BridgeError("sculpt_context_changed", "View, active sculpt object or brush settings changed")
+        window, _index, _count, views, chosen = _find_view(where)
+        area, _space, region, rv = views[chosen]
+        original = _mesh_object(window, None)
+        found, source = _surface(window, original, "evaluated")
+        if not source["current"]:
+            # 8.0: say why. Any modifier shown in the viewport (Mirror included) can leave the evaluated mesh behind
+            # the sculpt, so a checked stroke cannot read what it did.
+            shown = [m.type for m in original.modifiers if m.show_viewport]
+            why = ("a modifier shown in the viewport (" + ", ".join(shown[:MAX_NAMES]) + ") can leave the evaluated "
+                   "mesh behind the sculpt; hide it in the viewport or apply it for checked strokes") if shown else \
+                ", ".join(source["lag"]) or "the displayed surface cannot be read"
+            raise BridgeError("sculpt_surface_stale", "Displayed sculpt surface is unavailable: " + why,
+                              positions=source, modifiers=shown[:MAX_NAMES])
+        if not len(found.data.polygons) or len(found.data.vertices) > 2000000:
+            raise BridgeError("sculpt_surface_unavailable", "Checked strokes need a nonempty mesh up to two million vertices")
+        positions, start, total, corner = _read_mesh(found)
+        topology = _topology(found, start, total, corner)
+        world = _world(found, positions)
+        if phase == "compare":
+            if baseline["context"] != state["context_id"] or topology != baseline["topology"]:
+                raise BridgeError("sculpt_context_changed", "Mesh correspondence changed; discard this baseline")
+            delta = world - baseline["world"]
+            distance = np.linalg.norm(delta, axis=1)
+            intended = baseline["intended"]
+            signed = np.sum(delta[intended] * baseline["normals"], axis=1)
+            maximum = float(distance[intended].max())
+            half = world[intended][distance[intended] >= maximum * .5] if maximum else None
+            return {"half_peak_bounds": _box(half) if half is not None else None,
+                    "intended_vertices": int(intended.sum()), "protected_vertices": int((~intended).sum()),
+                    "intended_max": float(distance[intended].max()), "signed_min": float(signed.min()),
+                    "signed_max": float(signed.max()), "signed_mean": float(signed.mean()),
+                    "protected_max": float(distance[~intended].max()), "unmeasured_fraction": 0.0}
+
+        # 8.0: busy only while the other stroke is alive. A live stroke compares within seconds (400 points at 40 ms
+        # is 16 s); a baseline nobody has touched for 30 s was abandoned (its server gave up waiting for begin).
+        if baseline and time.monotonic() - baseline.get("touched", baseline["at"]) < 30:
+            raise BridgeError("blender_bridge_busy", "Another checked stroke is measuring its result")
+        groups = _names(args, "groups")
+        spheres = _points(args, "spheres", 4)
+        if len(spheres) > 8 or len(groups) > 8 or not (groups or spheres):
+            raise BridgeError("bad_arguments", "Select the intended surface with up to eight groups or world spheres")
+        intended = np.zeros(len(world), dtype=bool)
+        for name in groups:
+            group = found.vertex_groups.get(name)
+            if group is None:
+                raise BridgeError("sculpt_region_missing", "An intended vertex group is missing", group=name)
+            intended |= np.fromiter((any(m.group == group.index and m.weight > 0 for m in v.groups)
+                                     for v in found.data.vertices), dtype=bool, count=len(world))
+        for x, y, z, radius in spheres:
+            if radius <= 0:
+                raise BridgeError("bad_arguments", "Intended sphere radius must be positive")
+            intended |= np.linalg.norm(world - (x, y, z), axis=1) <= radius
+        if not intended.any() or intended.all():
+            raise BridgeError("sculpt_region_missing", "Both intended and protected vertices must exist")
+        at = _points(args, "at", 2)
+        if not 1 <= len(at) <= 4:
+            raise BridgeError("bad_arguments", "Provide one starting sample per stroke (one to four)")
+        tree = self._tree(found, positions, start, total, corner)
+        reach = self._reach(found, positions)
+        for px, py in at:
+            obscured = any(r.type != "WINDOW" and r.width > 1 and r.height > 1
+                           and r.x <= region.x + px < r.x + r.width and r.y <= region.y + py < r.y + r.height
+                           for r in area.regions)
+            if obscured or not (0 <= px < region.width and 0 <= py < region.height):
+                raise BridgeError("sculpt_target_missed", "Stroke begins outside the unobstructed viewport")
+            hit = self._hit(found, tree, region, rv, (px, py), reach)
+            if hit is None or not intended[corner[start[hit[2]]:start[hit[2]] + total[hit[2]]]].all():
+                raise BridgeError("sculpt_target_missed", "Stroke begins outside the intended surface", hit=_vec(hit[0]) if hit else None)
+            origin, direction = _ray(region, rv, (px, py))
+            if not rv.is_perspective:
+                # Start in front of the scene, including objects well in front of the sculpt's own bounds.
+                bounds = (o.matrix_world @ Vector(c) for o in window.view_layer.depsgraph.objects
+                          if o.type == "MESH" for c in o.bound_box)
+                origin = origin + direction * (min((v - origin).dot(direction) for v in bounds) - 1e-4)
+            visible = window.scene.ray_cast(window.view_layer.depsgraph, origin, direction)
+            if not visible[0] or visible[4].original != original:
+                raise BridgeError("sculpt_target_missed", "Another visible surface obscures the intended stroke")
+        normals = np.empty(len(world) * 3, dtype=np.float32)
+        found.data.vertices.foreach_get("normal", normals)
+        normal_matrix = np.array(found.matrix_world.inverted_safe().to_3x3(), dtype=np.float64)
+        selected = normals.reshape(-1, 3)[intended] @ normal_matrix
+        selected /= np.maximum(np.linalg.norm(selected, axis=1, keepdims=True), 1e-15)
+        token = secrets.token_hex(16)
+        self.stroke_baseline = {"id": token, "context": state["context_id"], "topology": topology, "world": world,
+                                "at": time.monotonic(), "intended": intended, "normals": selected}
+        return {"baseline": token, "positions": source, "intended_vertices": int(intended.sum()),
+                "protected_vertices": int((~intended).sum())}
 
     # ── Pieces ───────────────────────────────────────────────────────────────
 
@@ -449,7 +743,7 @@ class _Bridge:
 
     def _tree(self, found, positions, start, total, corner):
         """A BVH over the positions just read, kept until the mesh changes (object space)."""
-        key = (found.name, len(start), zlib.crc32(positions.tobytes()), zlib.crc32(corner.tobytes()))
+        key = (found.name, len(start), zlib.crc32(positions), zlib.crc32(total), zlib.crc32(corner))
         if self.tree is not None and self.tree[0] == key:
             return self.tree[1]
         built = BVHTree.FromPolygons(positions.tolist(), _polygons(start, total, corner))
@@ -468,7 +762,7 @@ class _Bridge:
         origin, direction = _ray(region, region_3d, pixel)
         if not region_3d.is_perspective:
             # An orthographic ray starts on a plane that can sit inside a large mesh; start behind the whole of it.
-            origin = origin - direction * ((origin - reach[0]).length + reach[1])
+            origin = origin + direction * ((reach[0] - origin).dot(direction) - reach[1] * 1.01 - 1e-5)
         inverse = found.matrix_world.inverted_safe()
         location, normal, face, _distance = tree.ray_cast(inverse @ origin, (inverse.to_3x3() @ direction).normalized())
         if location is None:
@@ -606,16 +900,17 @@ class _Bridge:
                                                             region, region_3d)})
         return report
 
-    def _changed(self, found, positions, faces, keep, region=None, region_3d=None):
+    def _changed(self, found, positions, topology, source, keep, region=None, region_3d=None):
         """What moved since the last measure of this object: by vertex when the mesh kept its vertices, by cell after a remesh."""
-        before = self.snapshots.get(found.name)
-        now = {"positions": positions.copy(), "faces": faces, "at": time.time()}
+        key = (found.original.session_uid, source)
+        before = self.snapshots.get(key)
+        now = {"positions": positions.copy(), "topology": topology, "at": time.time()}
         if before is None:
-            self.snapshots.update({found.name: now})
+            self.snapshots.update({key: now})
             return {"baseline": True}
         report = {"baseline": False, "seconds": round(now["at"] - before["at"], 3)}
         old = before["positions"]
-        if old.shape == positions.shape and before["faces"] == faces:
+        if old.shape == positions.shape and before["topology"] == topology:
             matrix = np.array(found.matrix_world, dtype=np.float64)[:3, :3]
             moved_by = np.linalg.norm((positions.astype(np.float64) - old) @ matrix.T, axis=1) if len(positions) else np.zeros(0)
             size = float(np.linalg.norm(positions.max(axis=0) - positions.min(axis=0))) if len(positions) else 0.0
@@ -630,7 +925,7 @@ class _Bridge:
             report.update({"topology_changed": True, "vertices_before": int(len(old)), "vertices_now": int(len(positions))})
             report.update(self._changed_cells(found, old, positions, region, region_3d))
         if not keep:
-            self.snapshots.update({found.name: now})
+            self.snapshots.update({key: now})
         return report
 
     def _changed_cells(self, found, old, new, region=None, region_3d=None):
@@ -693,6 +988,7 @@ class _Bridge:
         _remove_discovery(self.path, self.token)
         self.tree = None
         self.snapshots = {}
+        self.stroke_baseline = None
 
     def _accept(self):
         while self.running:
@@ -775,7 +1071,7 @@ class _Bridge:
 
     def _run(self, command, args):
         try:
-            handlers = {"status": self.status, "view": self.view, "locate": self.locate, "measure": self.measure}
+            handlers = {"status": self.status, "view": self.view, "locate": self.locate, "measure": self.measure, "state": self.state, "stroke_probe": self.stroke_probe}
             return {"ok": True, "result": handlers[command](args)}
         except BridgeError as refusal:
             reply = {"ok": False, "error": refusal.code, "message": str(refusal)}
@@ -785,7 +1081,7 @@ class _Bridge:
             return {"ok": False, "error": "bridge_error", "message": "%s: %s" % (type(failure).__name__, failure)}
 
 
-COMMANDS = ("status", "view", "locate", "measure")
+COMMANDS = ("status", "view", "locate", "measure", "state", "stroke_probe")
 
 
 def _send(connection, reply):

@@ -51,11 +51,11 @@ bpy.context.preferences.view.show_splash=False; bpy.context.preferences.edit.und
   await steps([{ tool: 'mouse_move', args: { coordinate: park } }, key('escape'), wait(0.3), { tool: 'mouse_move', args: { coordinate: centre } }, key('numpad1'), wait(0.4), { tool: 'mouse_move', args: { coordinate: park } }, wait(0.3)])
   let o = body(await call('measure_capture', {}))
   if (o.shape.circle.radius > 175 || o.shape.circle.radius < 150 || Math.abs(o.shape.circle.centre[1] - (reg.y - win.bounds.y) - 45 - o.shape.circle.radius) > 30) {
-    // a fresh view: frame the sphere, zoom out a notch at a time until a metre is at most 175 points, then pan its top to 45 points under the viewport's top
+    // a fresh view: frame the sphere, zoom out a notch at a time (wheel down; before 8.0 this was "up", which scrolled down on macOS) until a metre is at most 175 points, then pan its top to 45 points under the viewport's top
     await steps([{ tool: 'mouse_move', args: { coordinate: centre } }, key('home'), wait(0.5), { tool: 'mouse_move', args: { coordinate: park } }, wait(0.3)])
     o = body(await call('measure_capture', {}))
     for (let n = 0; n < 16 && o.shape.circle.radius > 175; n++) {
-      await steps([{ tool: 'scroll', args: { coordinate: centre, direction: 'up', amount: 1 } }, wait(0.4), { tool: 'mouse_move', args: { coordinate: park } }, wait(0.3)])
+      await steps([{ tool: 'scroll', args: { coordinate: centre, direction: 'down', amount: 1 } }, wait(0.4), { tool: 'mouse_move', args: { coordinate: park } }, wait(0.3)])
       o = body(await call('measure_capture', {}))
     }
     const dy = Math.round((reg.y - win.bounds.y) + 45 + o.shape.circle.radius - o.shape.circle.centre[1])
@@ -271,7 +271,7 @@ if (stage === 'remap') {
     now = await read()
     const top = reg.y - so.y + 60, bottom = reg.y - so.y + reg.height - 10
     const edge = m => [m.C[1] - m.K * (M.S * (head.bounds.z[1] - 4) + M.oz), m.C[1] - m.K * (M.S * head.bounds.z[0] + M.oz)]
-    for (let n = 0; n < 8 && edge(now)[1] - edge(now)[0] > bottom - top; n++) { await steps([{ tool: 'scroll', args: { coordinate: centre, direction: 'up', amount: 1 } }, wait(0.4)]); now = await read() }
+    for (let n = 0; n < 8 && edge(now)[1] - edge(now)[0] > bottom - top; n++) { await steps([{ tool: 'scroll', args: { coordinate: centre, direction: 'down', amount: 1 } }, wait(0.4)]); now = await read() }
     const dy = Math.round(top - edge(now)[0])
     if (Math.abs(dy) > 3) { await steps([{ tool: 'mouse_move', args: { coordinate: centre } }, { tool: 'mouse_drag', args: { path: [centre, [centre[0], centre[1] + dy]], button: 'middle', modifiers: ['shift'], steps: 12 } }, wait(0.4)]); now = await read() }
     await steps([{ tool: 'mouse_move', args: { coordinate: park } }, wait(0.3)])

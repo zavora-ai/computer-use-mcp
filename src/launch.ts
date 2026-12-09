@@ -65,5 +65,17 @@ if (isEntry) {
     for (const problem of check.problems) console.error(`[computer-use-mcp] install check failed: ${problem}`)
     process.exit(2)
   }
+  if (process.argv[2] === 'doctor') {
+    // 8.0 (roadmap X4): the doctor from a terminal. Its permission checks are the terminal's, not the host app's.
+    const flags = new Set(process.argv.slice(3))
+    console.error('[computer-use-mcp] doctor run from a terminal: macOS and Windows grant permissions per app, so these are the terminal\'s grants, not your MCP host\'s. Ask the agent to run doctor in the host for its own.')
+    const { createSession } = await import('./session.js')
+    const session = createSession({ disableSessionLock: true })
+    const result = await session.dispatch('doctor', { include_remediation: true, live: flags.has('--live'), fix: flags.has('--fix'), bundle: flags.has('--bundle') })
+    const text = result.content.find(item => item.type === 'text')
+    process.stdout.write(`${text && 'text' in text ? text.text : '{}'}\n`)
+    try { session.close?.() } catch { /* exiting */ }
+    process.exit(result.isError ? 1 : 0)
+  }
   await import('./server.js')
 }

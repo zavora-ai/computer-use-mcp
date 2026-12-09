@@ -530,7 +530,7 @@ mod macos {
     }
 
     fn post(event: CGEvent) {
-        // 7.8.1: a modifier held across calls (hold_key down) marks every pointer event, as a held key on a keyboard
+        // 8.0: a modifier held across calls (hold_key down) marks every pointer event, as a held key on a keyboard
         // does, so an app that reads flags off the click sees shift+click. Nothing held: the flags are unchanged.
         let held = crate::keyboard::held_modifier_flags();
         if held != CGEventFlags::CGEventFlagNull {
@@ -646,7 +646,7 @@ mod macos {
         } else if which == 2 {
             event.set_flags(CGEventFlags::CGEventFlagNull);
         }
-        // 7.8.1: a pen. The tablet-point subtype makes AppKit report the event's pressure (NSEvent.pressure, 0 to 1),
+        // 8.0: a pen. The tablet-point subtype makes AppKit report the event's pressure (NSEvent.pressure, 0 to 1),
         // which paint and sculpt tools read. Blender keeps the last pressure it saw until a tablet leaves proximity,
         // and a synthetic proximity event never reaches it, so the caller ends a stroke with a release at 1.0, which
         // leaves the plain mouse at full pressure as before.
@@ -657,7 +657,7 @@ mod macos {
             event.set_double_value_field(FIELD_TABLET_POINT_PRESSURE, pressure);
             event.set_integer_value_field(FIELD_TABLET_DEVICE_ID, PEN_DEVICE_ID);
         }
-        // 7.8.1: the modifiers also go down as keys before the press and come up after the release. Apps that track
+        // 8.0: the modifiers also go down as keys before the press and come up after the release. Apps that track
         // modifiers from flagsChanged events (Blender) ignored a shift+middle drag carried by flags alone.
         if which == 0 && !modifiers.is_empty() {
             crate::keyboard::hold_modifier_keys(modifiers)?;
@@ -675,7 +675,7 @@ mod macos {
         Ok(())
     }
 
-    /// 7.8.1: one event of a pen stroke: `phase` 0 press, 1 drag, 2 release, with the pen's pressure (0 to 1).
+    /// 8.0: one event of a pen stroke: `phase` 0 press, 1 drag, 2 release, with the pen's pressure (0 to 1).
     #[napi]
     pub fn mouse_pen_event(
         x: f64,
@@ -734,7 +734,7 @@ mod macos {
         mouse_click_modified(x, y, button, count, vec!["cmd".to_string()])
     }
 
-    /// 7.8.1: click with modifiers held, pressed as keys around the click (and carried as flags on it), so an app
+    /// 8.0: click with modifiers held, pressed as keys around the click (and carried as flags on it), so an app
     /// that tracks modifiers from flagsChanged events sees them: alt+click selects an edge loop in Blender.
     #[napi]
     pub fn mouse_click_modified(x: f64, y: f64, button: String, count: i32, modifiers: Vec<String>) -> napi::Result<()> {
@@ -744,7 +744,7 @@ mod macos {
         crate::keyboard::with_modifier_keys(&modifiers, |flags| mouse_click_impl(x, y, button, count, flags))
     }
 
-    /// 7.8.1: scroll with modifiers held as keys (ctrl+wheel changes a value under the pointer in Blender).
+    /// 8.0: scroll with modifiers held as keys (ctrl+wheel changes a value under the pointer in Blender).
     #[napi]
     pub fn mouse_scroll_modified(dy: i32, dx: i32, modifiers: Vec<String>) -> napi::Result<()> {
         crate::activity::ensure_not_emergency_stopped()?;
@@ -805,7 +805,7 @@ mod macos {
             post(down);
             let up = CGEvent::new_mouse_event(source(), up_type, point, btn).unwrap();
             // The last up carries no flags, so a modified click never leaves a modifier latched (7.7.0); the modifier
-            // keys themselves come up after it (7.8.1).
+            // keys themselves come up after it (8.0).
             if additive && i < count { up.set_flags(flags); } else { up.set_flags(CGEventFlags::CGEventFlagNull); }
             up.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, i as i64);
             post(up);

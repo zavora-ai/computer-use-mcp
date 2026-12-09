@@ -429,3 +429,23 @@ test('a soft check that does not hold is reported and the batch goes on; a hard 
     assert.equal(hard.stopped_at, 0)
   } finally { await client.close() }
 })
+
+test('8.0: set_target {motion} glides for that target only, and clearing the target ends it', async () => {
+  const p = pointer()
+  p.native.listWindows = () => [{ windowId: 9, bundleId: 'org.blenderfoundation.blender', title: 'Blender', bounds: { x: 0, y: 0, width: 900, height: 700 }, isOnScreen: true, layer: 0 }]
+  p.native.getWindow = id => (id === 9 ? p.native.listWindows()[0] : null)
+  const set = JSON.parse((await p.handler.handle('set_target', { app: 'org.blenderfoundation.blender', motion: 'glide' })).content[0].text)
+  assert.equal(set.target.motion, 'glide')
+  await p.handler.handle('click', { coordinate: [300, 200] })
+  assert.ok(moves(p.calls.slice(0, p.calls.findIndex(([name]) => name === 'click'))).length > 10, 'a click on the target glides')
+  p.calls.length = 0
+  await p.handler.handle('click', { coordinate: [500, 400], target_app: 'com.apple.TextEdit' })
+  assert.deepEqual(p.calls.slice(0, 2), [['move', 500, 400], ['click', 500, 400, 'left', 1]], 'another app jumps')
+  p.calls.length = 0
+  await p.handler.handle('click', { coordinate: [100, 100], target_window_id: 9 })
+  assert.ok(moves(p.calls.slice(0, p.calls.findIndex(([name]) => name === 'click'))).length > 10, 'the target\'s window by id glides too')
+  await p.handler.handle('set_target', { clear: true })
+  p.calls.length = 0
+  await p.handler.handle('click', { coordinate: [200, 150] })
+  assert.deepEqual(p.calls.slice(0, 2), [['move', 200, 150], ['click', 200, 150, 'left', 1]], 'cleared: back to jumping')
+})

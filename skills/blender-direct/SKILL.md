@@ -239,9 +239,9 @@ route. **Not tried**: no run yet, with the reason.
 | Symptom | Cause | Fix |
 |---|---|---|
 | A search field shows one letter | Text pasted as a chunk to Blender | Leave `type` without a mode; it sends key events to Blender |
-| A shortcut acts as if no modifier was held | A server before 7.8.1 sent modifiers as flags only | Update; modifiers now go down as keys |
+| A shortcut acts as if no modifier was held | A server before 8.0 sent modifiers as flags only | Update; modifiers now go down as keys |
 | A drag on a strip or node does nothing | It started within 0.35 s of a click on the same spot | Wait half a second between them |
-| OCR finds the wrong things in a dialog | A server before 7.8.1 captured Blender's main window for its secondary windows | Update; the capture now checks it got the right window |
+| OCR finds the wrong things in a dialog | A server before 8.0 captured Blender's main window for its secondary windows | Update; the capture now checks it got the right window |
 | Strokes draw at zero width after a pen stroke | A pen stroke that ended at zero pressure | `mouse_drag {pressure}` ends at 1.0 by itself |
 | The sequencer shows no strips | In 5.x the sequencer shows the workspace's own sequencer scene | Pick the scene in the sequencer header, or use the Video Editing workspace |
 | A popup closes before you can read it | The pointer left it | Read it with OCR while the pointer stays put |

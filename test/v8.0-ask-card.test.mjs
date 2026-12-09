@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { createComputerUseServer } from '../dist/server.js'
 import { connectInProcess } from '../dist/client.js'
 import { OperatorControl } from '../dist/session/operator-control.js'
-import { buildQuestion, normaliseAnswer, ASK_LIMITS } from '../dist/session/ask-card.js'
+import { buildQuestion, normaliseAnswer, takesKeyboard, ASK_LIMITS } from '../dist/session/ask-card.js'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const payload = result => result.structuredContent ?? JSON.parse(result.content[0].text)
@@ -73,6 +73,34 @@ test('a question may not ask for a secret, draw a control-looking button, or off
     assert.equal(buildQuestion({ question: 'Go on?', actions: [label] }, 'q').error, 'looks_like_control', label)
   }
   assert.equal(buildQuestion({ question: 'Pick', fields: [{ name: 'c', type: 'choice', options: ['only'] }] }, 'q').error, 'invalid_arguments')
+})
+
+test('8.0: secret and control rules hold against spelling tricks, and do not catch ordinary questions', () => {
+  // Found by the 2026-12-06 review: each of these got through before.
+  const refusedFields = [
+    { question: 'Enter your Apple ID password to continue', fields: [{ name: 'answer' }] },
+    { question: 'Sign in', fields: [{ name: 'p', label: 'Passwort' }] },
+    { question: 'Sign in', fields: [{ name: 'pwd' }] },
+    { question: 'Sign in', fields: [{ name: 'passw0rd' }] },
+    { question: 'Sign in', fields: [{ name: 'p@ssword' }] },
+    { question: 'Account', detail: 'Type the one-time code from your phone.', fields: [{ name: 'value' }] },
+    { question: 'Paste your API key here', fields: [{ name: 'k', type: 'longText' }] },
+  ]
+  for (const args of refusedFields) assert.equal(buildQuestion(args, 'q').error, 'asks_for_secret', JSON.stringify(args))
+  for (const label of ['Stop.', 'Stop agent', 'Allow!', '  pause  ', 'Approve it', 'Deny']) {
+    assert.equal(buildQuestion({ question: 'Go on?', actions: [label] }, 'q').error, 'looks_like_control', label)
+  }
+  // Ordinary questions still pass.
+  const fine = [
+    { question: 'How many passes for the cheek?', fields: [{ name: 'passes', type: 'number' }] },
+    { question: 'Pin the reference image to the left?' },
+    { question: 'Did the password reset email arrive?' },
+    { question: 'Name the file', fields: [{ name: 'file', label: 'File name' }] },
+    { question: 'Go on?', actions: ["Don't stop", 'Use the blue one'] },
+  ]
+  for (const args of fine) assert.equal(buildQuestion(args, 'q').ok, true, JSON.stringify(args))
+  // Two labels that read the same keep separate ids.
+  assert.deepEqual(buildQuestion({ question: 'Sure?', actions: ['Yes!', 'Yes?'] }, 'q').question.actions.map(a => a.id), ['yes', 'yes_2'])
 })
 
 test('the answer is read as each field\'s type', () => {
@@ -213,6 +241,60 @@ test('ask_person: Keep going leaves the session running; no card says to ask in 
   } finally { await bare.close() }
 })
 
+test('ask_person: after a question with a field to type in, the next input activates the target even though it is in front', async () => {
+  // Seen live (2026-11-28): the card kept the keyboard after the answer while frontmost still named Blender, so the
+  // next keys went to the card. The card gives it back; the server activates the target once anyway.
+  const native = fakeNative()
+  native.activateApp = (...a) => { native.calls.push(['activateApp', a]); return { activated: true } }
+  const { directory, control } = withCard()
+  const client = await connectInProcess(createComputerUseServer({ native, profile: 'desktop', disableSessionLock: true, operatorControl: control }))
+  const you = person(directory, question => (question.fields ? { action: 'send', values: { note: 'refine it' } } : { action: 'yes' }))
+  const activations = () => native.calls.filter(([name]) => name === 'activateApp').length
+  try {
+    assert.equal(takesKeyboard(buildQuestion({ question: 'Note?', fields: [{ name: 'note', type: 'longText' }] }, 'q').question), true)
+    assert.equal(takesKeyboard(buildQuestion({ question: 'Smooth?', fields: [{ name: 's', type: 'checkbox' }, { name: 'b', type: 'choice', options: ['a', 'b'] }] }, 'q').question), false)
+    assert.equal(takesKeyboard(buildQuestion({ question: 'Go on?' }, 'q').question), false)
+
+    payload(await client.callTool('ask_person', { question: 'Go on?' }))
+    await client.callTool('key', { text: 'numpad3', target_window_id: 1 })
+    assert.equal(activations(), 0, 'buttons only: the card never took the keyboard')
+
+    const asked = payload(await client.callTool('ask_person', { question: 'Refine or texture?', fields: [{ name: 'note', type: 'longText' }] }))
+    assert.equal(asked.answered, true)
+    await client.callTool('key', { text: 'numpad3', target_window_id: 1 })
+    assert.equal(activations(), 1, 'the first input after it activates the frontmost target')
+    assert.equal(native.calls.filter(([name]) => name === 'keyPress').length, 2)
+    await client.callTool('key', { text: 'numpad1', target_window_id: 1 })
+    assert.equal(activations(), 1, 'once')
+  } finally { await you.stop(); await client.close() }
+})
+
+test('ask_person: while a question shows, actions are refused with waiting_for_answer; observation still works', async () => {
+  // A host may move a long ask_person to the background and let the agent go on (Claude Code, after 2 minutes).
+  const native = fakeNative()
+  const { directory, control } = withCard()
+  const client = await connectInProcess(createComputerUseServer({ native, profile: 'desktop', disableSessionLock: true, operatorControl: control }))
+  try {
+    const asking = client.callTool('ask_person', { question: 'Which material?', actions: ['Clay', 'Skin'] })
+    let shown
+    for (let i = 0; i < 200 && !shown; i++) { try { shown = frame(directory).question } catch { /* not yet */ } if (!shown) await sleep(10) }
+    assert.ok(shown, 'the question reached the card')
+    const refused = await client.callTool('click', { coordinate: [300, 200], target_window_id: 1 })
+    assert.equal(refused.isError, true)
+    assert.equal(payload(refused).error, 'waiting_for_answer')
+    assert.equal(payload(refused).question, 'Which material?')
+    assert.deepEqual(payload(refused).next_call, { tool: 'control_status', arguments: {} })
+    assert.equal(native.calls.filter(([name]) => name === 'mouseClick').length, 0)
+    const look = await client.callTool('screenshot', { target_window_id: 1 })
+    assert.ok(!look.content.some(c => c.type === 'text' && c.text.includes('waiting_for_answer')), 'a capture is not refused')
+    writeFileSync(join(directory, 'answer.json'), JSON.stringify({ id: shown.id, action: 'clay' }))
+    assert.equal(payload(await asking).action, 'clay')
+    const clicked = await client.callTool('click', { coordinate: [300, 200], target_window_id: 1 })
+    assert.equal(clicked.isError, undefined)
+    assert.equal(native.calls.filter(([name]) => name === 'mouseClick').length, 1)
+  } finally { await client.close() }
+})
+
 test('ask_person is listed in every profile, guide included, and named in the instructions', async () => {
   for (const profile of ['core', 'desktop', 'guide', 'full']) {
     const client = await connectInProcess(createComputerUseServer({ native: fakeNative(), profile, disableSessionLock: true }))
@@ -235,4 +317,47 @@ test('the three cards draw the question, write answer.json and show the finished
     assert.match(source, /Agent finished/, name)
     assert.match(source, /The agent asks/, name)
   }
+  // 8.0: the macOS card gives the keyboard back when a question is answered or taken down: a non-activating panel
+  // stays key after canBecomeKey turns false, until it is ordered out.
+  const mac = read('macos-status-card.swift')
+  const giveBack = mac.slice(mac.indexOf('func giveKeyBack()'))
+  assert.match(giveBack, /orderOut\(nil\)[\s\S]*orderFrontRegardless\(\)/)
+  const answer = mac.slice(mac.indexOf('@objc func answer('), mac.indexOf('func resize(to'))
+  assert.match(answer, /giveKeyBack\(\)/)
+  assert.doesNotMatch(mac, /panel\.allowsKey = false\s*\n\s*recentLines/, 'taking a question down gives the keyboard back too')
+})
+
+test('8.0 (H1): with no card, ask_person and hand_off ask through the host\'s own form (elicitation)', async () => {
+  const forms = []
+  let reply = { action: 'accept', content: { answer: 'Clay', smooth: true, radius: 12 } }
+  const elicitForm = async request => { forms.push(request); return typeof reply === 'function' ? reply(request) : reply }
+  const client = await connectInProcess(createComputerUseServer({ native: fakeNative(), profile: 'desktop', disableSessionLock: true, operatorControl: new OperatorControl({}), elicitForm }))
+  try {
+    const answered = payload(await client.callTool('ask_person', {
+      question: 'Which material?', rows: [{ label: 'Scene', value: 'face.blend' }],
+      actions: ['Skin', 'Clay'], fields: [{ name: 'smooth', type: 'checkbox' }, { name: 'radius', type: 'number' }],
+    }))
+    assert.deepEqual([answered.answered, answered.label, answered.via], [true, 'Clay', 'elicitation'])
+    assert.deepEqual(answered.values, { smooth: true, radius: 12 })
+    assert.match(forms[0].message, /Which material\?\nScene: face\.blend/)
+    assert.deepEqual(forms[0].schema.properties.answer, { type: 'string', title: 'Answer', enum: ['Skin', 'Clay'] })
+    assert.equal(forms[0].schema.properties.smooth.type, 'boolean')
+
+    reply = { action: 'decline' }
+    const declined = payload(await client.callTool('ask_person', { question: 'Go on?' }))
+    assert.deepEqual([declined.answered, declined.reason, declined.via], [false, 'cancelled', 'elicitation'])
+
+    // hand_off: the form's Accept ends it
+    reply = { action: 'accept', content: {} }
+    const handed = payload(await client.callTool('hand_off', { message: 'Solve the CAPTCHA', wait_ms: 2000 }))
+    assert.equal(handed.resumed, true, JSON.stringify(handed))
+    assert.match(forms.at(-1).message, /Solve the CAPTCHA\nAccept when you have done it\./)
+  } finally { await client.close() }
+
+  // a host that cannot show a form: as before, ask in the conversation
+  const bare = await connectInProcess(createComputerUseServer({ native: fakeNative(), profile: 'desktop', disableSessionLock: true, operatorControl: new OperatorControl({}), elicitForm: async () => undefined }))
+  try {
+    const none = payload(await bare.callTool('ask_person', { question: 'Blue or red?' }))
+    assert.deepEqual([none.answered, none.reason], [false, 'no_card'])
+  } finally { await bare.close() }
 })

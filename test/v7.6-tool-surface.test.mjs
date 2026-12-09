@@ -53,7 +53,7 @@ test('the default profile is desktop and its tool list stays under the byte budg
 test('the full profile stays under its byte budget on macOS and still lists everything the platform has', async () => {
   const tools = await listed({ platform: 'darwin', profile: 'full' })
   const size = bytes(tools)
-  assert.ok(size < 90_000, `full profile tools/list is ${size} bytes on the wire (budget 90,000 since 8.0's ask_person; before that 88,000; measured 84,037 on 2026-10-09, 82,698 on 2026-10-24, 83,861, 84,573 then 86,720 on 2026-11-22, down from 112,727)`)
+  assert.ok(size < 110_000, `full profile tools/list is ${size} bytes on the wire (budget 110,000 since the whole v8 roadmap moved into 8.0 on 2026-12-06: full is opt-in, desktop keeps 50,000; 90,000 with 8.0's ask_person; before that 88,000; measured 84,037 on 2026-10-09, 82,698 on 2026-10-24, 83,861, 84,573 then 86,720 on 2026-11-22, down from 112,727)`)
   const names = new Set(tools.map(t => t.name))
   const expected = Object.entries(TOOL_CATALOG).filter(([, meta]) => toolAvailableOn(meta, 'darwin')).map(([name]) => name)
   assert.deepEqual([...names].sort(), expected.sort())
@@ -65,9 +65,14 @@ test('tools that do not exist on a platform are neither listed nor callable ther
   const mac = new Set((await listed({ platform: 'darwin', profile: 'full' })).map(t => t.name))
   const win = new Set((await listed({ platform: 'win32', profile: 'full' })).map(t => t.name))
   const linux = new Set((await listed({ platform: 'linux', profile: 'full' })).map(t => t.name))
-  assert.ok(!mac.has('registry') && !mac.has('notification'), 'Windows-only tools are not on macOS')
-  assert.ok(win.has('registry') && win.has('notification'))
-  assert.ok(!win.has('read_window_text') && !win.has('click_text') && !win.has('wait_for_text') && !win.has('wait_for_stable'), 'OCR tools are macOS-only')
+  assert.ok(!mac.has('registry'), 'Windows-only tools are not on macOS')
+  assert.ok(win.has('registry'))
+  // 8.0 (desktop extras): notification sends on every OS, and reads on macOS.
+  assert.ok(mac.has('notification') && win.has('notification') && linux.has('notification'))
+  // 8.0 (roadmap A4): read_window_text, click_text and wait_for_text read through Windows.Media.Ocr on Windows too;
+  // wait_for_stable (ScreenCaptureKit) stays macOS-only, and Linux has no OCR route.
+  assert.ok(win.has('read_window_text') && win.has('click_text') && win.has('wait_for_text') && !win.has('wait_for_stable'), 'OCR on Windows, not wait_for_stable')
+  assert.ok(!linux.has('read_window_text') && !linux.has('click_text') && !linux.has('wait_for_text'), 'no OCR on Linux')
   assert.ok(!linux.has('list_spaces') && !linux.has('registry'), 'Linux has neither Spaces nor the registry')
   await assert.rejects(callTool({ platform: 'darwin', profile: 'full' }, 'registry', { mode: 'get', path: 'HKCU:\\x', name: 'y' }), /registry|not found|unknown|disabled/i)
 })
@@ -185,7 +190,8 @@ test('instructions name only tools that are listed on that platform and profile,
   assert.match(mac, /delivery: "pid"/)
   assert.ok(!/get_ui_tree/.test(mac), 'the desktop profile has no accessibility tools, so the instructions do not send the agent there')
   const win = buildInstructions('win32', 'full')
-  assert.ok(!/read_window_text/.test(win), 'OCR tools are not promised on Windows')
+  assert.match(win, /read_window_text/, '8.0: OCR is promised on Windows')
+  assert.ok(!/read_window_text/.test(buildInstructions('linux', 'full')), 'OCR tools are not promised on Linux')
   assert.match(win, /get_ui_tree/)
 })
 

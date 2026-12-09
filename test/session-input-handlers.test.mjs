@@ -250,7 +250,7 @@ test('key still accepts every real combination, including awkward ones', async (
   // The guard must not cost a single legitimate combo. `shift+;` is a key plus a
   // punctuation key, `8` and `period` are single keys, and `ctrl+win+f4` is three.
   const combos = [
-    'command+l', 'return', 'escape', 'shift+;', 'ctrl+alt+delete',
+    'command+l', 'return', 'escape', 'shift+;', 'ctrl+alt+t',
     'f11', 'command+shift+4', 'page_down', '8', 'period', 'ctrl+win+f4',
   ]
   const f = fixture()

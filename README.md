@@ -7,6 +7,13 @@ on a desktop. Computer Use MCP connects MCP-compatible agents to native tools on
 Use app scripting and accessibility controls when available, and screenshots,
 mouse and keyboard input when the interface requires them.
 
+**New in 8.0:** replay what worked with a check on every step; a guide mode that points and explains and acts on
+nothing; the person's turn at sign-in and verification screens; questions answered on the status card; the bundled
+skills served over MCP; and the MCP SDK 2.4 with its security fixes. Opt-in and experimental: brush tools and a
+read-only Blender bridge with checked strokes. See the [CHANGELOG](CHANGELOG.md).
+
+For Blender brush work, see the [measured sculpting skill](skills/blender-sculpt/SKILL.md), the [eyelid and flank benchmarks](benchmarks/sculpt/README.md), and the [scored meshes and live trial results](docs/reviews/2026-11-28-verified-sculpting.md).
+
 ## See it paint
 
 ![An original night landscape painted by Astra through Computer Use MCP](docs/assets/astra-painting.png)
@@ -141,16 +148,18 @@ prompts are normal setup requirements. Downloads is not guaranteed to bypass tho
 | Read the interface | Capture a window, zoom into a region, inspect accessibility controls and find a button or field; read a window's text by on-device OCR when an app draws its own UI (macOS); wait for a window, for text, or for the screen to settle instead of polling screenshots. |
 | Operate applications | Click controls (`click` with button and count), fill forms, select menus, type text, drag paths and use keyboard shortcuts; set a session target once instead of naming the window on every call; run a known sequence in one call (`run_steps`). Every action says whether it was verified, and every refusal names a safe next call. |
 | Record and replay | `export_steps` turns the actions that worked into `run_steps` batches with a check on each step, so a repeat runs without a model and stops where the screen differs. Measured on macOS: a Calculator task the model did in 25.1 s with 10 model calls replayed in 3.0 s with none ([`docs/EFFICIENCY.md`](docs/EFFICIENCY.md)). |
-| Ask without switching apps | `ask_person` puts a question on the status card (rows, fields and buttons, the shapes of adk-surface genui cards) and returns your answer, so the work goes on while you stay in the app. When the work is done it offers End session or Keep going. It never asks for a password or a code. |
+| Ask without switching apps | `ask_person` puts a question on the status card (rows, fields and buttons, the shapes of adk-surface genui cards) and returns your answer, so the work goes on while you stay in the app. Nothing on the desktop changes until you answer. When the work is done it offers End session or Keep going. It never asks for a password or a code; at a sign-in or verification screen the desktop is handed to you until you press Resume. |
+| Show, don't do | `COMPUTER_USE_PROFILE=guide`: the agent points at what to click (an overlay pointer that is never in its captures, with a label on the card) and explains, and you do the task. |
+| Skills over MCP | The bundled skills (desktop control, forms, scripting, recovery, Windows admin, Blender, analytics) are served as MCP resources to hosts that support skills, with nothing added to the tool list. |
 | Brush work, measured (opt-in) | With `COMPUTER_USE_STROKES=true`: up to 200 strokes in one call (`mouse_strokes`), a window read into numbers with no model looking (`measure_capture`: outline, depth, against a target, what changed) and a stroke-measure-correct loop in the server (`stroke_loop`). In Blender, a sphere to a target outline in 14 strokes and 3.7 s. macOS for the measuring. |
 | Use app scripting | AppleScript/JXA on macOS, PowerShell on Windows, and bash or PowerShell on Linux. |
-| Manage desktop work | Target individual windows, switch focus, read/write the clipboard and inspect displays. |
+| Manage desktop work | Target individual windows, switch focus, read/write the clipboard (text, an image, or files ready to paste) and inspect displays. Open a file, folder or link in a chosen app or its default one; read and set default apps, the keyboard input source and the sound devices; send notifications everywhere and, on macOS, read, open or dismiss the ones on screen (codes in them hidden); open a menu bar or tray icon and choose an item in its menu. |
 | Build agent hosts | Add persistent desktop sessions, verified workflows, an MCP App console, isolated browser contexts and supervised runtimes. |
-| Stay in control | A desktop status card (on by default on macOS and Windows; `COMPUTER_USE_STATUS_CARD=true` on Linux) shows what the agent is doing with Pause and Stop, and `ctrl+alt+escape` stops it. Moving the mouse or typing pauses the agent until you stop. A locked screen is refused by name, and on macOS and Windows the display stays awake while the agent works. Neither the card nor the agent's pointer appears in its screenshots (on Linux the card is painted out of them, and it reserves a strip of the desktop instead of floating on top). |
+| Stay in control | A desktop status card (on by default on macOS and Windows; `COMPUTER_USE_STATUS_CARD=true` on Linux) shows what the agent is doing with Pause and Stop, and icons when the battery is low, the disk nearly full, the machine offline, hot or short of memory, and `ctrl+alt+escape` stops it. Moving the mouse or typing pauses the agent until you stop. A locked screen is refused by name, and the display stays awake while the agent works. Every audit record says who acted (principal, session and MCP client). Neither the card nor the agent's pointer appears in its screenshots (on Linux the card is painted out of them, and it reserves a strip of the desktop instead of floating on top). |
 
-The default profile, **`desktop`**, exposes 40 tools on macOS: observation,
+The default profile, **`desktop`**, exposes 42 tools on macOS: observation,
 coordinates, OCR for apps that draw their own UI, waits and the session target.
-Set `COMPUTER_USE_PROFILE=full` for every tool (81 on macOS), or `core`, `ax`,
+Set `COMPUTER_USE_PROFILE=full` for every tool (96 on macOS), or `core`, `ax`,
 `scripting` and `windows-admin` for other bounds, or `guide` for a read-only profile that points and
 explains while the person does the task. Tools that don't exist on your
 platform are not listed. Optional host services add their own tools. The server's

@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "computer_use_bridge"
-version = "0.1.0"
+version = "0.2.0"
 name = "Computer Use Bridge"
 tagline = "Read-only answers about the view and the mesh for an agent"
 maintainer = "Zavora Technologies <james@zavora.ai>"

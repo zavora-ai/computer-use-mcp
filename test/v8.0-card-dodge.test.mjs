@@ -1,4 +1,4 @@
-// 7.8.1: on macOS the status card is not in screen captures, so the agent aims at the app it sees beneath the card.
+// 8.0: on macOS the status card is not in screen captures, so the agent aims at the app it sees beneath the card.
 // Before this, a click there landed on the card: in Blender the card covers the viewport header's X-ray and shading
 // buttons, the navigation gizmo and the first outliner rows. Pointer input now asks the card to move off its points
 // first, and is refused only when the card does not move.

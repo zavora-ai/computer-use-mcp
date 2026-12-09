@@ -427,7 +427,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [20, 22, 24, current]
+        # 26, not "current": setup-node resolves "current" to the next major's alpha (v27.0.0-alpha on run
+        # 45010092793), which is not a release this package supports. Move it to the next stable major when it ships.
+        node: [20, 22, 24, 26]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -561,12 +563,13 @@ jobs:
             release-sbom.cdx.json
           if-no-files-found: error
 
-      # New npm names need a stage-only token once (NPM_NATIVE_STAGE_TOKEN), because trusted publishing cannot
-      # create a name; OIDC handles every release after that. See docs/NATIVE-PACKAGES.md.
+      # The six names exist and trust this workflow (since 7.7.0), so staging goes through OIDC like the main package;
+      # the stage-only bootstrap token was revoked and its secret deleted. A new platform name needs that token once
+      # more: see "First release of new package names" in docs/NATIVE-PACKAGES.md.
       - name: Stage all native packages with provenance for maintainer approval
         run: node scripts/stage-platform-packages.mjs
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_NATIVE_STAGE_TOKEN }}
+          NODE_AUTH_TOKEN: ''
 
       - name: Stage main package for maintainer approval
         run: |

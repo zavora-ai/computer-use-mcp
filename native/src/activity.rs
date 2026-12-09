@@ -595,7 +595,9 @@ mod windows_monitor {
             let event = &*(lparam.0 as *const MSLLHOOKSTRUCT);
             // 8.0: mouse events Windows promotes from a pen carry the pen's signature. While the agent's synthetic pen
             // is drawing they are its own stroke, whether or not Windows marks them injected.
-            let own_pen = crate::pen::promoted_from_pointer(event.dwExtraInfo) && crate::pen::recently_injected();
+            // 8.0: likewise for mouse events promoted from the agent's injected touch contacts.
+            let own_pen = crate::pen::promoted_from_pointer(event.dwExtraInfo)
+                && (crate::pen::recently_injected() || crate::touch::recently_injected());
             if super::windows_flags_are_physical(event.flags, LLMHF_INJECTED) && !own_pen {
                 let mut counts = true;
                 if wparam.0 == WM_MOUSEMOVE {

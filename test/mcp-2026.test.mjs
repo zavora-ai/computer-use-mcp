@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
+import { createServer as createHttpServer } from 'node:http'
 import test from 'node:test'
 import { TOOL_CATALOG } from '../dist/tool-catalog.js'
 
@@ -69,9 +70,10 @@ test('2026 discover is stateless and advertises only implemented extensions', as
     const discover = await modernRequest(handler, 'server/discover')
     assert.equal(discover.status, 200)
     assert.deepEqual(discover.body.result.supportedVersions, ['2026-07-28'])
-    assert.deepEqual(discover.body.result.capabilities.extensions, { [TASKS]: {} })
+    // 8.0: the bundled skills are served over MCP (SEP-2640) beside the Tasks extension.
+    assert.deepEqual(discover.body.result.capabilities.extensions, { [TASKS]: {}, 'io.modelcontextprotocol/skills': { directoryRead: true } })
     assert.equal(discover.body.result.resultType, 'complete')
-    assert.equal(discover.body.result._meta['io.modelcontextprotocol/serverInfo'].version, '7.8.0')
+    assert.equal(discover.body.result._meta['io.modelcontextprotocol/serverInfo'].version, JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version)
 
     const listed = await modernRequest(handler, 'tools/list')
     // v7.6 R7: tools that do not exist on this platform are not registered
@@ -83,8 +85,10 @@ test('2026 discover is stateless and advertises only implemented extensions', as
       }
     }
     const resources = await modernRequest(handler, 'resources/list')
-    assert.equal(resources.body.result.resources.length, 6)
-    for (const resource of resources.body.result.resources) {
+    const own = resources.body.result.resources.filter(resource => resource.uri.startsWith('computer://'))
+    assert.equal(own.length, 6)
+    assert.equal(resources.body.result.resources.filter(resource => resource.uri.startsWith('skill://')).length, 9, 'the nine bundled skills')
+    for (const resource of own) {
       assert.deepEqual(resource.annotations?.audience, ['assistant'])
       assert.equal(typeof resource.annotations?.priority, 'number')
     }
@@ -255,8 +259,13 @@ test('2026 form elicitation is an exact-scope in-band request', async () => {
 })
 
 test('stdio modern mode serves the Tasks extension lifecycle without initialize', async () => {
+  // A local page that never answers keeps a scrape running long enough to cancel it as a task.
+  const silent = createHttpServer(() => {})
+  await new Promise(resolveListen => silent.listen(0, '127.0.0.1', resolveListen))
+  const page = `http://127.0.0.1:${silent.address().port}/`
   const child = spawn(process.execPath, [resolve('dist/server.js')], {
-    cwd: resolve('.'), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env },
+    cwd: resolve('.'), stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, COMPUTER_USE_PROFILE: 'full', COMPUTER_USE_SCRAPE_ALLOW_PRIVATE: 'true' },
   })
   const pending = new Map()
   let buffer = ''
@@ -288,7 +297,10 @@ test('stdio modern mode serves the Tasks extension lifecycle without initialize'
   try {
     const discover = await send('server/discover', {}, capabilities)
     assert.deepEqual(discover.result.supportedVersions, ['2026-07-28'])
-    const created = await send('tools/call', { name: 'wait', arguments: { duration: 2 } }, capabilities, 'wait')
+    // 8.0: wait is never a task (a host keeps working on a task, and wait is there to stop it).
+    const waited = await send('tools/call', { name: 'wait', arguments: { duration: 0.05 } }, capabilities, 'wait')
+    assert.notEqual(waited.result?.resultType, 'task')
+    const created = await send('tools/call', { name: 'scrape', arguments: { url: page } }, capabilities, 'scrape')
     assert.equal(created.result.resultType, 'task')
     const taskId = created.result.taskId
     assert.equal((await send('tasks/cancel', { taskId }, capabilities)).result.resultType, 'complete')
@@ -296,5 +308,7 @@ test('stdio modern mode serves the Tasks extension lifecycle without initialize'
   } finally {
     child.kill('SIGTERM')
     await new Promise(resolveExit => child.once('exit', resolveExit))
+    silent.closeAllConnections?.()
+    await new Promise(resolveClose => silent.close(resolveClose))
   }
 })

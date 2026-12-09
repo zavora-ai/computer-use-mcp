@@ -1,6 +1,6 @@
 {
   "name": "@zavora-ai/computer-use-mcp",
-  "version": "7.8.0",
+  "version": "8.0.0",
   "description": "MCP server + client for cross-platform desktop control (macOS + Windows + Linux) — screenshot, mouse, keyboard, clipboard, app management. Backed by Rust NAPI native module.",
   "author": "James Karanja Maina <james@zavora.ai> (https://zavora.ai)",
   "license": "MIT",
@@ -116,6 +116,8 @@
     "dist/",
     "scripts/verify-input-attribution.mjs",
     "skills",
+    "!skills/blender-sculpt/scripts/fixture.py",
+    "benchmarks/sculpt",
     "libexec",
     "docs/STRATEGY.md",
     "workers",
@@ -126,6 +128,8 @@
     "docs/releases/v7.6.0.md",
     "docs/releases/v7.6.1.md",
     "docs/releases/v7.7.0.md",
+    "docs/releases/v8.0.0.md",
+    "docs/releases/v7.8.0.md",
     "docs/assets/architecture.svg",
     "docs/assets/astra-painting.png",
     "docs/assets/blender-console-live.png",
@@ -142,6 +146,7 @@
     "build": "npm run build:native && npm run build:ts",
     "prepare:packages": "node scripts/prepare-platform-packages.mjs",
     "test": "npm run build:ts && node --test test/*.test.mjs",
+    "test:blender": "node scripts/test-blender.mjs",
     "test:input-attribution": "node scripts/verify-input-attribution.mjs",
     "measure:efficiency": "npm run build:ts && node scripts/measure-efficiency.mjs",
     "smoke": "npm run build:ts && node scripts/smoke.mjs",
@@ -156,11 +161,11 @@
     "version": "npm run prepare:packages -- --sync-only"
   },
   "dependencies": {
-    "@modelcontextprotocol/client": "2.0.0",
-    "@modelcontextprotocol/core": "2.0.0",
-    "@modelcontextprotocol/node": "2.0.0",
-    "@modelcontextprotocol/server": "2.0.0",
-    "zod": "^4.2.0"
+    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/core": "2.4.0",
+    "@modelcontextprotocol/node": "2.1.2",
+    "@modelcontextprotocol/server": "2.4.0",
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
@@ -172,12 +177,12 @@
   },
   "optionalDependencies": {
     "playwright": "^1.63.0",
-    "@zavora-ai/computer-use-mcp-darwin-arm64": "7.8.0",
-    "@zavora-ai/computer-use-mcp-darwin-x64": "7.8.0",
-    "@zavora-ai/computer-use-mcp-win32-x64": "7.8.0",
-    "@zavora-ai/computer-use-mcp-win32-arm64": "7.8.0",
-    "@zavora-ai/computer-use-mcp-linux-x64": "7.8.0",
-    "@zavora-ai/computer-use-mcp-linux-arm64": "7.8.0",
+    "@zavora-ai/computer-use-mcp-darwin-arm64": "8.0.0",
+    "@zavora-ai/computer-use-mcp-darwin-x64": "8.0.0",
+    "@zavora-ai/computer-use-mcp-win32-x64": "8.0.0",
+    "@zavora-ai/computer-use-mcp-win32-arm64": "8.0.0",
+    "@zavora-ai/computer-use-mcp-linux-x64": "8.0.0",
+    "@zavora-ai/computer-use-mcp-linux-arm64": "8.0.0",
     "@anthropic-ai/sdk": "^1.3.0"
   }
 }

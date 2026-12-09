@@ -286,11 +286,12 @@ export async function measureWindow(args: Record<string, unknown>, context: Meas
         return errJson({ error: 'invalid_arguments', tool: 'measure_capture', message: 'compare needs target {image, place: [scale, x, y]}: a target pixel (u, v) sits at window point (scale*u + x, scale*v + y).' })
       }
       const path = resolve(spec.image)
-      if (!['.png', '.jpg', '.jpeg'].includes(extname(path).toLowerCase()) || !existsSync(path) || !statSync(path).isFile()) {
-        return errJson({ error: 'target_not_found', tool: 'measure_capture', path, message: 'The target must be an existing PNG or JPEG file.' })
-      }
+      // 8.0: the roots are checked before the file is looked at, so a refusal never says whether a file outside them exists.
       const jail = enforceFsRoots(path, context.clientRoots)
       if (jail.violation) return errJson({ ...jail.violation, tool: 'measure_capture' })
+      if (!['.png', '.jpg', '.jpeg'].includes(extname(path).toLowerCase()) || !existsSync(jail.path) || !statSync(jail.path).isFile()) {
+        return errJson({ error: 'target_not_found', tool: 'measure_capture', path, message: 'The target must be an existing PNG or JPEG file.' })
+      }
       // window points to pixels of the (possibly cropped) image: p = (w - off) * s
       target = { path: jail.path, scale: place[0] * s, tx: (place[1] - off.x) * s, ty: (place[2] - off.y) * s }
     }

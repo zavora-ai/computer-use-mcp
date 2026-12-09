@@ -1,0 +1,38 @@
+{
+  "subject": "flank",
+  "before": {
+    "intended_p50_mm": 0.0,
+    "intended_p95_mm": 6.7832618951797485,
+    "intended_rms_mm": 2.53601519385676,
+    "normal_p95_degrees": 9.30300030166429,
+    "protected_max_mm": 0.0,
+    "oblique_iou": 1.0,
+    "far_flank_max_mm": 0.0,
+    "thickness_error_mm": 9.167014965544022
+  },
+  "after": {
+    "intended_p50_mm": 0.0,
+    "intended_p95_mm": 5.438038432717432,
+    "intended_rms_mm": 2.0775456317494996,
+    "normal_p95_degrees": 7.782391692906158,
+    "protected_max_mm": 0.0,
+    "oblique_iou": 1.0,
+    "far_flank_max_mm": 0.0,
+    "thickness_error_mm": 5.621731856582713
+  },
+  "gates": {
+    "intended_improved": true,
+    "protected_preserved": true,
+    "oblique_preserved": true,
+    "p95_preserved_or_improved": true,
+    "normals_preserved_or_improved": true,
+    "feature_preserved_or_improved": true
+  },
+  "passed": true,
+  "units": "mm and degrees",
+  "registration": "fixed world transform and vertex correspondence",
+  "oblique_resolution": [
+    96,
+    96
+  ]
+}

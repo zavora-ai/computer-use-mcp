@@ -35,7 +35,7 @@ public static class ComputerUseCardNative {
   <Border.Effect><DropShadowEffect BlurRadius="16" ShadowDepth="2" Opacity="0.18" Color="#313747"/></Border.Effect>
   <Grid Margin="16,12,16,12">
    <Grid.RowDefinitions>
-    <RowDefinition Height="22"/><RowDefinition Height="20"/><RowDefinition Height="*"/><RowDefinition Height="30"/>
+    <RowDefinition Height="22"/><RowDefinition Height="20"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="30"/>
    </Grid.RowDefinitions>
    <StackPanel Orientation="Horizontal" Grid.Row="0" x:Name="Header" Cursor="SizeAll">
     <Ellipse x:Name="Dot" Width="9" Height="9" Fill="#3B82F6" Margin="0,0,8,0" VerticalAlignment="Center"/>
@@ -48,7 +48,8 @@ public static class ComputerUseCardNative {
     <TextBlock x:Name="Recent1" FontSize="11" Foreground="#8A919E" TextTrimming="CharacterEllipsis"/>
     <TextBlock x:Name="Recent2" FontSize="11" Foreground="#8A919E" TextTrimming="CharacterEllipsis"/>
    </StackPanel>
-   <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Bottom">
+   <StackPanel Grid.Row="3" x:Name="Machine" Orientation="Horizontal" HorizontalAlignment="Left" Margin="0,4,0,6" Visibility="Collapsed"/>
+   <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Bottom">
     <Button x:Name="Pause" Content="Pause" Width="70" Height="26" FontSize="12" Margin="0,0,8,0" Cursor="Hand"/>
     <Button x:Name="Stop" Content="Stop" Width="62" Height="26" FontSize="12" Foreground="#AD3B3B" Cursor="Hand"/>
    </StackPanel>
@@ -62,6 +63,71 @@ $header = $window.FindName('Header'); $dot = $window.FindName('Dot'); $title = $
 $action = $window.FindName('Action'); $pause = $window.FindName('Pause'); $stop = $window.FindName('Stop')
 $recent = @('Recent0', 'Recent1', 'Recent2') | ForEach-Object { $window.FindName($_) }
 $questionPanel = $window.FindName('Question'); $recentsPanel = $window.FindName('Recents')
+$machinePanel = $window.FindName('Machine'); $script:shownMachine = ''
+
+# 8.0: what about the machine needs attention, as calm grey chips on a strip above the buttons (there only while one
+# stands): only the icon (Segoe MDL2 Assets, or a battery drawn to its charge) carries the alert's colour, orange to
+# warn and red when critical; a grey meter says how full; the label is the card's secondary text; the whole line is the
+# tooltip.
+function Base-Height { if ($machinePanel.Visibility -eq 'Visible') { 198 } else { 168 } }
+function New-Bar($width, $height, $color, $radius) {
+  $b = New-Object Windows.Controls.Border; $b.Width = $width; $b.Height = $height; $b.Background = $color
+  $b.CornerRadius = New-Object Windows.CornerRadius($radius); $b.HorizontalAlignment = 'Left'; $b.VerticalAlignment = 'Center'; $b
+}
+function New-Chip($alert, [string]$text, [string]$tip) {
+  $color = if ($null -eq $alert) { '#8A919E' } elseif ($alert.level -eq 'critical') { '#C93C3C' } else { '#C9801E' }
+  $chip = New-Object Windows.Controls.Border; $chip.Height = 20; $chip.CornerRadius = New-Object Windows.CornerRadius(10)
+  $chip.Background = '#121F2430'; $chip.Padding = '7,0,9,0'; $chip.Margin = '0,0,6,0'; $chip.ToolTip = $tip
+  $row = New-Object Windows.Controls.StackPanel; $row.Orientation = 'Horizontal'; $row.VerticalAlignment = 'Center'
+  if ($null -ne $alert -and [string]$alert.kind -eq 'battery') {
+    $level = [Math]::Min(1, [Math]::Max(0, [double]$alert.meter))
+    $case = New-Object Windows.Controls.Border; $case.Width = 19; $case.Height = 10; $case.BorderThickness = 1
+    $case.BorderBrush = '#731F2430'; $case.CornerRadius = New-Object Windows.CornerRadius(2.5); $case.VerticalAlignment = 'Center'
+    $charge = New-Bar ([Math]::Max(2, 15 * $level)) 6 $color 1; $charge.Margin = '1,0,0,0'; $case.Child = $charge
+    $nub = New-Bar 1.5 4 '#731F2430' 0.75; $nub.Margin = '0,0,5,0'
+    [void]$row.Children.Add($case); [void]$row.Children.Add($nub)
+  } elseif ($null -ne $alert) {
+    $glyph = switch ([string]$alert.kind) { 'disk' { [char]0xEDA2 } 'network' { [char]0xE701 } default { [char]0xE7BA } }
+    $icon = New-Object Windows.Controls.TextBlock; $icon.Text = [string]$glyph; $icon.FontFamily = 'Segoe MDL2 Assets'; $icon.FontSize = 11
+    $icon.Foreground = $color; $icon.VerticalAlignment = 'Center'; $icon.Margin = '0,0,5,0'
+    [void]$row.Children.Add($icon)
+    if ($null -ne $alert.meter) {
+      $track = New-Object Windows.Controls.Grid; $track.Width = 22; $track.Height = 5; $track.Margin = '0,0,6,0'; $track.VerticalAlignment = 'Center'
+      [void]$track.Children.Add((New-Bar 22 5 '#1F1F2430' 2.5))
+      [void]$track.Children.Add((New-Bar ([Math]::Max(5, 22 * [Math]::Min(1, [Math]::Max(0, [double]$alert.meter)))) 5 '#731F2430' 2.5))
+      [void]$row.Children.Add($track)
+    }
+  }
+  $label = New-Object Windows.Controls.TextBlock; $label.Text = $text; $label.FontSize = 11; $label.FontWeight = 'SemiBold'
+  $label.Foreground = $(if ($null -eq $alert) { '#8A919E' } else { '#5B6472' }); $label.VerticalAlignment = 'Center'
+  [void]$row.Children.Add($label)
+  $chip.Child = $row
+  $chip.Measure((New-Object Windows.Size([double]::PositiveInfinity, [double]::PositiveInfinity)))
+  $chip
+}
+function Show-Machine($alerts) {
+  $list = @(@($alerts) | Where-Object { $null -ne $_ })
+  $key = if ($list.Count) { ($list | ConvertTo-Json -Compress -Depth 3) } else { '' }
+  if ($key -eq $script:shownMachine) { return }
+  # While a question shows the strip does not come or go (its fields would move under the person's pointer).
+  $had = $machinePanel.Visibility -eq 'Visible'
+  if ($null -ne $script:questionId -and $had -ne ($list.Count -gt 0)) { return }
+  $script:shownMachine = $key
+  $machinePanel.Children.Clear()
+  $room = 292; $used = 0
+  for ($i = 0; $i -lt $list.Count; $i++) {
+    $chip = New-Chip $list[$i] ([string]$list[$i].short) ([string]$list[$i].text)
+    $reserve = if ($i -lt $list.Count - 1) { 40 } else { 0 }
+    if ($used + $chip.DesiredSize.Width + 6 + $reserve -gt $room) {
+      $rest = @($list[$i..($list.Count - 1)])
+      [void]$machinePanel.Children.Add((New-Chip $null ('+' + $rest.Count) (($rest | ForEach-Object { [string]$_.text }) -join "`n")))
+      break
+    }
+    [void]$machinePanel.Children.Add($chip); $used += $chip.DesiredSize.Width + 6
+  }
+  $machinePanel.Visibility = $(if ($list.Count) { 'Visible' } else { 'Collapsed' })
+  if ($null -eq $script:questionId) { $window.Height = Base-Height; Publish-Geometry }
+}
 
 $area = [System.Windows.SystemParameters]::WorkArea
 $window.Left = $area.Right - $window.Width - 12
@@ -82,7 +148,7 @@ $window.Add_ContentRendered({
   Publish-Geometry
 })
 
-# 7.8.1: the card is excluded from capture, so the agent aims at whatever it sees beneath it. The card says where it
+# 8.0: the card is excluded from capture, so the agent aims at whatever it sees beneath it. The card says where it
 # is (card.json, screen pixels) and moves to a clear corner when the server asks (dodge.json), before input lands there.
 function Write-Atomic([string]$path, [string]$text) {
   $tmp = "$path.$PID.tmp"
@@ -190,7 +256,7 @@ function Show-Question($q) {
   $script:questionId = $id; $questionPanel.Children.Clear(); $script:fieldControls = @()
   if ($null -eq $q) {
     $questionPanel.Visibility = 'Collapsed'; $recentsPanel.Visibility = 'Visible'
-    $window.SizeToContent = 'Manual'; $window.Height = 168; Publish-Geometry; return
+    $window.SizeToContent = 'Manual'; $window.Height = Base-Height; Publish-Geometry; return
   }
   $recentsPanel.Visibility = 'Collapsed'; $questionPanel.Visibility = 'Visible'
   Add-QuestionText ($(if ($q.finish) { 'The agent is done' } else { 'The agent asks' })) 11 $null '#5B6472'
@@ -257,6 +323,8 @@ $timer.Add_Tick({
     $elapsed = if ($seconds -ge 3600) { '{0}:{1:00}:{2:00}' -f [int]($seconds / 3600), [int](($seconds % 3600) / 60), ($seconds % 60) } else { '{0}:{1:00}' -f [int]($seconds / 60), ($seconds % 60) }
   }
   $current = if ($null -ne $script:frame -and $script:frame.action) { Describe $script:frame.action } else { 'Idle' }
+  # The strip first: a question that arrives with it is laid out around it.
+  Show-Machine $(if ($null -ne $script:frame) { $script:frame.machine } else { $null })
   Show-Question $(if ($null -ne $script:frame) { $script:frame.question } else { $null })
   if ($state -eq 'stopped' -and $null -ne $script:frame -and [string]$script:frame.reason -eq 'finished') { $state = 'finished' }
   switch ($state) {
@@ -284,7 +352,7 @@ $timer.Add_Tick({
         $dot.Fill = '#A855F7'; $title.Text = "Agent is watching this PC · $elapsed"; $action.Text = "Sees $([string]$script:frame.watching.target). Pause and it sees nothing."
       }
       else {
-        $dot.Fill = '#3B82F6'; $title.Text = "Agent is using this PC · $elapsed"; $action.Text = $current
+        $dot.Fill = '#3B82F6'; $title.Text = $(if ($null -ne $script:frame -and [string]$script:frame.mode -eq 'background') { "Agent is working in the background · $elapsed" } else { "Agent is using this PC · $elapsed" }); $action.Text = $current
         $chord = if ($null -ne $script:frame) { [string]$script:frame.chord } else { '' }
         if ($current -eq 'Idle' -and $chord) { $action.Text = "Idle · $(($chord -split '\+' | ForEach-Object { $_.Substring(0,1).ToUpper() + $_.Substring(1) }) -join '+') stops it from any app" }
       }
@@ -303,7 +371,7 @@ $timer.Add_Tick({
   }
 })
 $timer.Start()
-# 7.8.1: a quick look for a move request, so a click under the card waits tens of milliseconds, not a whole tick.
+# 8.0: a quick look for a move request, so a click under the card waits tens of milliseconds, not a whole tick.
 $dodgeTimer = New-Object Windows.Threading.DispatcherTimer
 $dodgeTimer.Interval = [TimeSpan]::FromMilliseconds(40)
 $dodgeTimer.Add_Tick({ Invoke-Dodge })

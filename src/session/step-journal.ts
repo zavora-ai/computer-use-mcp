@@ -138,8 +138,8 @@ export class StepJournal {
   oldestSeq(): number | undefined { return this.#entries[0]?.seq }
 }
 
-export interface ExportedStep { tool: string; args: Record<string, unknown>; expect?: Record<string, unknown> }
-export interface ExportedBatch { target_app?: string; frame?: [number, number, number, number]; steps: ExportedStep[] }
+export interface ExportedStep { tool: string; args: Record<string, unknown>; expect?: Record<string, unknown>; at_ms?: number }
+export interface ExportedBatch { target_app?: string; target_title?: string; frame?: [number, number, number, number]; steps: ExportedStep[] }
 
 const shift = (value: unknown, dx: number, dy: number): unknown => {
   if (!Array.isArray(value)) return value
@@ -176,9 +176,46 @@ function redact(entry: JournalEntry, args: Record<string, unknown>): boolean {
  * window's frame at the first step, and every coordinate aimed at that window is expressed in that frame (run_steps
  * moves them with the window on replay). A step aimed at another window of the app (a dialog) names it by title.
  */
+const UNDO = /^(cmd|command|ctrl|control|meta)\+z$/i
+
+/**
+ * 8.0 (v8 plan 18a): the detours of a model's run, which a replay should not repeat: an action a later undo took back
+ * (both go), a plain key (no modifier) that changed nothing when it was checked, and a pointer move followed at once by another (the last
+ * stays). A model explores; its replay should not.
+ */
+export function pruneDetours(entries: readonly JournalEntry[]): { kept: JournalEntry[]; pruned: Array<{ seq: number; tool: string; why: string }> } {
+  const pruned: Array<{ seq: number; tool: string; why: string }> = []
+  const drop = new Set<number>()
+  entries.forEach((entry, index) => {
+    const text = typeof entry.args.text === 'string' ? entry.args.text.replace(/\s+/g, '') : ''
+    if (entry.tool === 'key' && UNDO.test(text) && !entry.expect) {
+      // the undo and the action it undid (the last kept action before it that is not a wait)
+      for (let back = index - 1; back >= 0; back--) {
+        const earlier = entries[back]
+        if (drop.has(back) || WAITS.has(earlier.tool)) continue
+        drop.add(back); pruned.push({ seq: earlier.seq, tool: earlier.tool, why: `undone by ${entry.args.text}` })
+        break
+      }
+      drop.add(index); pruned.push({ seq: entry.seq, tool: entry.tool, why: 'an undo' })
+      return
+    }
+    // A plain key that changed nothing; a shortcut (cmd+c, ctrl+s) often does invisible work, so it stays.
+    if (entry.tool === 'key' && entry.checked && entry.effect === 'no_visible_change' && !entry.expect && !text.includes('+')) {
+      drop.add(index); pruned.push({ seq: entry.seq, tool: entry.tool, why: 'changed nothing' })
+      return
+    }
+    const next = entries[index + 1]
+    if (entry.tool === 'mouse_move' && next?.tool === 'mouse_move' && !entry.args.hold_keys && !entry.args.modifiers) {
+      drop.add(index); pruned.push({ seq: entry.seq, tool: entry.tool, why: 'another move followed' })
+    }
+  })
+  return { kept: entries.filter((_, index) => !drop.has(index)), pruned: pruned.sort((a, b) => a.seq - b.seq) }
+}
+
 export function exportSteps(entries: readonly JournalEntry[]): {
   batches: ExportedBatch[]; unchecked: number[]; redacted: number[]; converted: number[]
 } {
+  const first = entries[0]?.at
   const apps = new Map<string, number>()
   for (const entry of entries) {
     const app = entry.window?.bundleId ?? (typeof entry.args.target_app === 'string' ? entry.args.target_app : undefined)
@@ -225,7 +262,7 @@ export function exportSteps(entries: readonly JournalEntry[]): {
       converted.push(index)
     }
     if (redact(entry, args)) redacted.push(index)
-    const step: ExportedStep = { tool, args }
+    const step: ExportedStep = { tool, args, ...(first !== undefined ? { at_ms: entry.at - first } : {}) }
     // A check someone wrote (and that held) says more than one derived from the recording: keep it.
     if (entry.expect) {
       step.expect = { ...entry.expect }
@@ -247,11 +284,19 @@ export function exportSteps(entries: readonly JournalEntry[]): {
   for (let start = 0; start < steps.length; start += BATCH_MAX) {
     batches.push({
       ...(app ? { target_app: app } : {}),
+      // 8.0: the recorded window by title, so a replay goes to it and not to another window of the app (seen live: a
+      // person's own TextEdit window was larger, so "the main window" was theirs). A document's edited mark is dropped.
+      ...(app && main?.title ? { target_title: replayTitle(main.title) } : {}),
       ...(frame ? { frame } : {}),
       steps: steps.slice(start, start + BATCH_MAX),
     })
   }
   return { batches, unchecked, redacted, converted }
+}
+
+/** A window title as a replay should look for it: without the edited mark an app adds once a document changes. */
+export function replayTitle(title: string): string {
+  return title.replace(/\s+[—–-]\s+Edited$/i, '').replace(/^\u2022\s*/, '').trim() || title
 }
 
 /** Whether a run_steps step still holds a redaction placeholder anywhere in its arguments. */

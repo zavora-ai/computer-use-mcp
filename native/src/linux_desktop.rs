@@ -238,13 +238,46 @@ pub fn parse_hyprland_clients(clients: &Value) -> Vec<LinuxWindow> {
 
 /// GNOME Shell `Eval` replies `(true, '<json>')`; anything else (GNOME 41+ answers `(false, '')`) is no answer.
 pub fn parse_gdbus_eval(reply: &str) -> Option<String> {
-    let text = reply.trim();
-    if !text.starts_with("(true,") {
-        return None;
+    // gdbus prints the (bool, string) reply in GVariant text: the string in single quotes (double quotes when it holds a
+    // single quote and no double one), with backslash escapes for the quote, the backslash, control characters and
+    // \uXXXX / \UXXXXXXXX. Undo all of them: a title with a quote or a backslash in it is JSON with backslashes.
+    let rest = reply.trim().strip_prefix("(true,")?.trim_start();
+    let quote = rest.chars().next().filter(|c| *c == '\'' || *c == '"')?;
+    let mut text = String::new();
+    let mut chars = rest[1..].chars();
+    let hex = |chars: &mut std::str::Chars, digits: usize| -> Option<char> {
+        let code: String = chars.by_ref().take(digits).collect();
+        (code.len() == digits).then_some(())?;
+        char::from_u32(u32::from_str_radix(&code, 16).ok()?)
+    };
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => match chars.next()? {
+                'n' => text.push('\n'),
+                't' => text.push('\t'),
+                'r' => text.push('\r'),
+                'a' => text.push('\u{7}'),
+                'b' => text.push('\u{8}'),
+                'f' => text.push('\u{c}'),
+                'v' => text.push('\u{b}'),
+                'u' => text.push(hex(&mut chars, 4)?),
+                'U' => text.push(hex(&mut chars, 8)?),
+                other => text.push(other),
+            },
+            c if c == quote => return Some(text),
+            c => text.push(c),
+        }
     }
-    let start = text.find('\'')?;
-    let end = text.rfind('\'')?;
-    (start < end).then(|| text[start + 1..end].replace("\\'", "'"))
+    None
+}
+
+/// The value a Shell.Eval script returned. GNOME Shell sends `JSON.stringify(result)`, so a script that stringifies
+/// its own result comes back as a JSON string holding JSON: decode that once more.
+pub fn decode_shell_eval(text: &str) -> Option<Value> {
+    match serde_json::from_str::<Value>(text).ok()? {
+        Value::String(inner) => serde_json::from_str(&inner).ok().or(Some(Value::String(inner))),
+        other => Some(other),
+    }
 }
 
 /// Keep windows of one app (case-insensitive), or all of them.
@@ -298,10 +331,12 @@ mod live {
         parse_gdbus_eval(&String::from_utf8_lossy(&output.stdout))
     }
 
-    const GNOME_WINDOWS: &str = r#"JSON.stringify(global.get_window_actors().map(a=>{let w=a.meta_window;let r=w.get_frame_rect();return{id:w.get_id(),app:w.get_wm_class()||'',pid:w.get_pid(),title:w.get_title()||'',x:r.x,y:r.y,width:r.width,height:r.height,onScreen:!w.minimized,focused:w.has_focus()}}))"#;
+    // Shell.Eval stringifies what the script returns, so the script returns the array itself. An id is Mutter's 64-bit
+    // stamp (Wayland windows start above 2^32), kept here as its low 32 bits; activate matches it the same way.
+    const GNOME_WINDOWS: &str = r#"global.get_window_actors().map(a=>{let w=a.meta_window;let r=w.get_frame_rect();return{id:w.get_id()%4294967296,app:w.get_wm_class()||'',pid:w.get_pid(),title:w.get_title()||'',x:r.x,y:r.y,width:r.width,height:r.height,onScreen:!w.minimized,focused:w.has_focus()}})"#;
 
     fn gnome_windows() -> Option<Vec<LinuxWindow>> {
-        let parsed: Value = serde_json::from_str(&gnome_eval(GNOME_WINDOWS)?).ok()?;
+        let parsed = decode_shell_eval(&gnome_eval(GNOME_WINDOWS)?)?;
         Some(
             parsed
                 .as_array()?
@@ -453,9 +488,9 @@ mod live {
             }
             "gnome" if is_wayland() && gnome_eval("'ok'").is_some() => {
                 let js = format!(
-                    "let w=global.get_window_actors().map(a=>a.meta_window).find(w=>w.get_id()==={window_id});if(w){{w.activate(global.get_current_time());'true'}}else{{'false'}}"
+                    "let w=global.get_window_actors().map(a=>a.meta_window).find(w=>w.get_id()%4294967296==={window_id});if(w){{w.activate(global.get_current_time());true}}else{{false}}"
                 );
-                return Ok(gnome_eval(&js).as_deref() == Some("true"));
+                return Ok(gnome_eval(&js).and_then(|text| decode_shell_eval(&text)) == Some(Value::Bool(true)));
             }
             _ => {
                 // No --sync: it waits for ever on a window manager that does not comply. The poll below bounds it.
@@ -585,6 +620,22 @@ mod tests {
         assert_eq!(parse_gdbus_eval("(true, '[{\"id\":1}]')\n").as_deref(), Some("[{\"id\":1}]"));
         assert_eq!(parse_gdbus_eval("(false, '')"), None);
         assert_eq!(parse_gdbus_eval(""), None);
+        // A title with a double quote and a backslash: JSON escapes them, and GVariant escapes JSON's backslashes.
+        let reply = r#"(true, '[{"title":"say \\"hi\\" C:\\\\tmp","app":"it\'s"}]')"#;
+        let windows = decode_shell_eval(&parse_gdbus_eval(reply).unwrap()).unwrap();
+        assert_eq!(windows[0]["title"], "say \"hi\" C:\\tmp");
+        assert_eq!(windows[0]["app"], "it's");
+        // A string with a single quote and no double one is printed in double quotes.
+        assert_eq!(parse_gdbus_eval(r#"(true, "it's")"#).as_deref(), Some("it's"));
+        assert_eq!(parse_gdbus_eval(r"(true, 'caf\u00e9')").as_deref(), Some("café"));
+    }
+
+    #[test]
+    fn shell_eval_results_are_decoded_once_or_twice() {
+        assert_eq!(decode_shell_eval("[1,2]"), Some(serde_json::json!([1, 2])));
+        assert_eq!(decode_shell_eval("\"[1,2]\""), Some(serde_json::json!([1, 2])), "a script that stringified its own result");
+        assert_eq!(decode_shell_eval("true"), Some(Value::Bool(true)));
+        assert_eq!(decode_shell_eval("\"ok\""), Some(Value::String("ok".into())));
     }
 
     #[test]

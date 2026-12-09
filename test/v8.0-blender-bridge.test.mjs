@@ -506,7 +506,7 @@ test('the add-on reads only: no exec, no eval, no operators, no writes to anythi
   assert.match(addon, /hmac\.compare_digest\(/)
   assert.match(addon, /os\.open\(path, os\.O_WRONLY \| os\.O_CREAT \| os\.O_EXCL, 0o600\)/)
   assert.match(addon, /bpy\.app\.timers\.register\(self\._pump/)
-  assert.match(addon, /^COMMANDS = \("status", "view", "locate", "measure"\)$/m)
+  assert.match(addon, /^COMMANDS = \("status", "view", "locate", "measure", "state", "stroke_probe"\)$/m)
   assert.match(addon, new RegExp(`^PROTOCOL = ${BRIDGE_PROTOCOL}$`, 'm'))
 })
 
@@ -527,4 +527,31 @@ test('the static check catches what it is there to catch', () => {
   assert.ok(caught('import subprocess'))
   assert.ok(caught('sh = bpy.context.space_data.shading'))
   assert.ok(!caught('self.tree = (key, built)\nreport.update({"hits": len(seen)})\nleft, bottom = rect[0], rect[1]\nif a == b:\n    pass'))
+})
+
+test('sculpt state converts native area coordinates, binding the context to this desktop window', async () => {
+  const windows = [{ ...WINDOW }]
+  const state = { frame: FRAME, context_id: 'brush-view-revision', brush: { effective: { size: { value: 50, source: 'brush' } } },
+    areas: [{ type: 'VIEW_3D', region: FRAME.region, regions: [{ type: 'WINDOW', region: FRAME.region }] }] }
+  const { client, bridge, fake } = await setUp({ state, stroke_probe: args => args.phase === 'begin' ? { baseline: 'baseline-1' } : { released: true } }, { windows })
+  const observed = body(await client.callTool('blender_state', { parts: ['brush','ui'] }))
+  assert.equal(observed.untrusted, BLENDER_DATA_UNTRUSTED)
+  assert.deepEqual(observed.areas[0].regions[0].screen, observed.viewport.screen)
+  assert.equal(observed.brush.effective.size.source, 'brush')
+  const check = { pid: WINDOW.pid, context_id: observed.context_id, groups: ['margin'], min_movement: .001, protected_tolerance: 0 }
+  const baseline = await bridge.beginStroke(check, WINDOW.windowId, [[1650,590]])
+  assert.deepEqual(fake.requests.at(-1).args.at, [[1000,800]])
+  await baseline.release()
+  windows[0] = { ...WINDOW, bounds: { ...WINDOW.bounds, x: 1101 } }
+  await assert.rejects(bridge.beginStroke(check, WINDOW.windowId, [[1650,590]]), err => err.code === 'sculpt_context_changed')
+  assert.equal(fake.requests.filter(request => request.command === 'stroke_probe' && request.args.phase === 'begin').length, 1)
+})
+
+test('evaluated depth fails on a missing requested cell and carries independent x and y sampling intervals', async () => {
+  const { client, bridge } = await setUp({ state: { frame: FRAME, context_id: 'view' }, view: VIEW, measure: MEASURE })
+  const state = body(await client.callTool('blender_state', { parts: ['brush'] }))
+  const sensor = { check: { pid: WINDOW.pid, context_id: state.context_id }, region: [1620,560,80,40], rows: 2, columns: 2 }
+  await assert.rejects(bridge.loopDepth(sensor, WINDOW.windowId, [[0,0],[0,0]]), err => err.code === 'sculpt_surface_stale')
+  const grid = await bridge.loopDepth(sensor, WINDOW.windowId, [[null,0],[0,0]])
+  assert.deepEqual(grid.grid, { x0: 1640, y0: 570, step: 40, step_y: 20 })
 })

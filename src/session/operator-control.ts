@@ -62,10 +62,16 @@ export interface CardFrame {
   platform: NodeJS.Platform
   /** 7.8: the live watcher is looking at this target (cards that do not know the field ignore it). */
   watching?: { target: string; since: number } | null
+  /** 8.0: record_screen is recording this target (cards that do not know the field ignore it). */
+  recording?: { target: string; since: number } | null
+  /** 8.0: background mode: the agent works without taking the screen (cards that do not know it ignore it). */
+  mode?: 'foreground' | 'background' | 'agent_display'
   /** 8.0: the person's turn: what they were asked to do (cards that do not know the field show "paused"). */
   handoff?: { kind: string; message: string } | null
   /** 8.0: a question for the person, answered on the card into `answer.json` (cards that do not know it ignore it). */
   question?: CardQuestion | null
+  /** 8.0: what about the machine needs attention (a low battery, a nearly full disk); cards that do not know it ignore it. */
+  machine?: Array<{ kind: string; level: 'warn' | 'critical'; text: string; short: string; meter?: number }> | null
 }
 
 export interface ControlStatus extends Record<string, unknown> {
@@ -163,6 +169,8 @@ export class OperatorControl {
   #recent: ControlAction[] = []
   #waiting: ControlWaiting = null
   #watching: { target: string; since: number } | null = null
+  #recording: { target: string; since: number } | null = null
+  #mode: 'foreground' | 'background' | 'agent_display' = 'foreground'
   #lastRefused: { tool: string; at: string } | null = null
   #lastFrame = ''
   readonly #takeover: TakeoverOptions | undefined
@@ -173,6 +181,11 @@ export class OperatorControl {
   #dodgeSeq = 0
   #handoff: ControlHandoff | null = null
   #question: CardQuestion | null = null
+  #machine: Array<{ kind: string; level: 'warn' | 'critical'; text: string; short: string; meter?: number }> = []
+  /** Whether the tracked call changes the desktop (and so is watched for a take-over). */
+  #actionMutates = false
+  /** 8.0: when the person last answered a question on the card (epoch ms). */
+  #answeredAt: number | undefined
 
   constructor(options: {
     native?: Partial<Pick<NativeModule, 'triggerNativeEmergencyStop' | 'isNativeEmergencyStopActive'>>
@@ -220,8 +233,10 @@ export class OperatorControl {
       lastRefused: this.#lastRefused,
       waiting: this.#waiting,
       watching: this.#watching ? { target: this.#watching.target, since: new Date(this.#watching.since).toISOString() } : null,
+      recording: this.#recording ? { target: this.#recording.target, since: new Date(this.#recording.since).toISOString() } : null,
       handoff: this.#handoff ? { kind: this.#handoff.kind, message: this.#handoff.message, detected: this.#handoff.detected, since: new Date(this.#handoff.since).toISOString() } : null,
       question: this.#question ? { id: this.#question.id, title: this.#question.title } : null,
+      machine: this.#machine,
       takeover: this.#takeover ? {
         enabled: true,
         movement: this.#takeover.movement ?? TAKEOVER_MOVEMENT,
@@ -250,7 +265,7 @@ export class OperatorControl {
   }
 
   /**
-   * 7.8.1: where the card is when captures cannot see it (macOS). The agent never sees this card, so a click aimed at
+   * 8.0: where the card is when captures cannot see it (macOS). The agent never sees this card, so a click aimed at
    * the app it can see would land on the card instead when the two overlap: the card sits at the top right of the
    * screen, over a full-screen app's header, its navigation gizmo and the first outliner rows in Blender.
    */
@@ -266,7 +281,7 @@ export class OperatorControl {
   }
 
   /**
-   * 7.8.1: before pointer input lands on any of these points, move a capture-invisible card off them. The card reads
+   * 8.0: before pointer input lands on any of these points, move a capture-invisible card off them. The card reads
    * `dodge.json` and moves to the first screen corner that holds none of the points; this waits until `card.json`
    * says it has moved. A card that does not move refuses the action: pressing it could pause or stop the agent.
    */
@@ -309,7 +324,17 @@ export class OperatorControl {
   /** A refusal payload when the person has paused or stopped; undefined when the call may proceed. */
   gate(tool: string): Record<string, unknown> | undefined {
     this.#refresh()
-    if (this.#state === 'running') return undefined
+    if (this.#state === 'running') {
+      if (!this.#question) return undefined
+      // 8.0: a question is on the card. A host may move a long ask_person to the background and let the agent go on
+      // (Claude Code does after 2 minutes); the desktop does not change until the person answers.
+      this.#lastRefused = { tool, at: new Date(this.#now()).toISOString() }
+      this.#publish()
+      return {
+        error: 'waiting_for_answer', status: this.#state, tool, question: this.#question.title,
+        hint: 'A question is on the status card and the person has not answered it yet. Nothing on the desktop changes until they do (or the question times out): wait for the ask_person result, then look before acting.',
+      }
+    }
     const at = new Date(this.#now()).toISOString()
     this.#lastRefused = { tool, at }
     this.#publish()
@@ -362,6 +387,7 @@ export class OperatorControl {
     if (options.mutates !== false) this.#ensurePresenter()
     this.#refresh()
     this.#action = { ...action, at: new Date(this.#now()).toISOString(), outcome: 'active' }
+    this.#actionMutates = Boolean(options.mutates)
     this.#waiting = null
     if (options.mutates) this.#watchTakeover()
     this.#publish()
@@ -373,13 +399,21 @@ export class OperatorControl {
     const finished: ControlAction = { ...this.#action, outcome }
     this.#recent = [finished, ...this.#recent].slice(0, RECENT_ACTIONS)
     this.#action = null
+    this.#actionMutates = false
     this.#publish()
   }
 
   // ── Takeover (7.7.0, K5) ───────────────────────────────────────────────
 
+  /** 8.0 (B3): while the agent works on its own display, the person's input is theirs, not a take-over. */
+  #takeoverSuspended = false
+  suspendTakeover(on: boolean): void {
+    this.#takeoverSuspended = on
+    if (on) this.#stopTakeoverWatch()
+  }
+
   #watchTakeover(): void {
-    if (!this.#takeover || this.#takeoverTimer || this.#state !== 'running') return
+    if (!this.#takeover || this.#takeoverTimer || this.#state !== 'running' || this.#takeoverSuspended) return
     const first = this.#takeover.counters()
     if (!first?.supported) return
     this.#takeoverBaseline = { movement: first.movement, keys: first.keys, buttons: first.buttons }
@@ -444,6 +478,34 @@ export class OperatorControl {
   }
 
   /**
+   * 8.0: what about the machine needs attention, shown on the card as icons (a low battery, a nearly full disk, no
+   * network, a hot machine, low memory). It never launches the card on its own.
+   */
+  machine(alerts: Array<{ kind: string; level: 'warn' | 'critical'; text: string; short: string; meter?: number }>): void {
+    if (this.#closed) return
+    this.#machine = alerts.slice(0, 5)
+    this.#publish()
+  }
+
+  /** 8.0: background mode on or off; the card says the agent works in the background. */
+  mode(mode: 'foreground' | 'background' | 'agent_display'): void {
+    if (this.#closed || this.#mode === mode) return
+    this.#mode = mode
+    this.#publish()
+  }
+
+  /**
+   * 8.0: record_screen started (or stopped) a recording. Like a watch, a recording launches the card, so the person
+   * sees that the screen is being recorded and can pause or stop it.
+   */
+  recording(info: { target: string; since: number } | null): void {
+    if (this.#closed) return
+    this.#recording = info
+    if (info) this.#ensurePresenter()
+    this.#publish()
+  }
+
+  /**
    * 8.0: hand the desktop to the person. Mutations are refused (`handed_off`) and the card says what they were asked to
    * do, until they press Resume (or the host or agent calls `endHandOff` once they said it is done). A person's own
    * pause stays a pause; the request is shown on it.
@@ -473,6 +535,10 @@ export class OperatorControl {
     const answerPath = join(this.#directory!, 'answer.json')
     try { rmSync(answerPath, { force: true }) } catch { /* nothing stale */ }
     this.#question = question
+    // 8.0: while a question shows, the person's mouse and keys are them answering it, not a take-over (seen live: the
+    // move to the card's Confirm button paused the agent and cancelled the click it was confirming). The watch starts
+    // again, from a fresh baseline, once the question is gone.
+    this.#stopTakeoverWatch()
     this.#ensurePresenter()
     this.#publish()
     const pollMs = options.pollMs ?? 150
@@ -480,7 +546,10 @@ export class OperatorControl {
       for (;;) {
         let answer: CardAnswer | undefined
         try { answer = JSON.parse(readFileSync(answerPath, 'utf8')) as CardAnswer } catch { answer = undefined }
-        if (answer && answer.id === question.id) return { answered: true, answer, waitedMs: this.#now() - started }
+        if (answer && answer.id === question.id) {
+          this.#answeredAt = this.#now()
+          return { answered: true, answer, waitedMs: this.#now() - started }
+        }
         this.#refresh()
         if (this.#closed) return { answered: false, reason: 'closed', waitedMs: this.#now() - started }
         if (this.#state === 'stopped') return { answered: false, reason: 'stopped', waitedMs: this.#now() - started }
@@ -491,9 +560,16 @@ export class OperatorControl {
     } finally {
       this.#question = null
       try { rmSync(answerPath, { force: true }) } catch { /* the card may have it open */ }
+      if (this.#action && this.#actionMutates) this.#watchTakeover()
       this.#publish()
     }
   }
+
+  /**
+   * 8.0: when the person last answered a question on the card (epoch ms), or undefined. Input up to then was them
+   * answering the agent, so the user-active guard does not count it against the action they just confirmed.
+   */
+  answeredAt(): number | undefined { return this.#answeredAt }
 
   /** 8.0: the person ended the session from the end-of-work card. Stopped, without tripping the emergency latch. */
   endSession(): void {
@@ -614,8 +690,11 @@ export class OperatorControl {
       chord: this.#chord,
       platform: this.#platform,
       watching: this.#watching,
+      recording: this.#recording,
+      mode: this.#mode,
       handoff: this.#handoff ? { kind: this.#handoff.kind, message: this.#handoff.message } : null,
       question: this.#question,
+      machine: this.#machine.length ? this.#machine : null,
     }
     const payload = JSON.stringify(frame)
     if (payload === this.#lastFrame) return
@@ -752,13 +831,15 @@ const LINUX_CARD_START_MS = 5000
  * and the session masks it; `NO_AT_BRIDGE=1` keeps its buttons off the accessibility bus.
  */
 export class LinuxCardPresenter implements CardPresenter {
+  /** 8.0 (B3): the person's display, taken when the session starts: the card stays there while the agent works on its own. */
+  readonly #personEnv: NodeJS.ProcessEnv = { ...process.env }
   readonly kind = 'linux'
   readonly visibleInCaptures = true
   #child: ChildProcess | undefined
   constructor(private readonly options: { scriptPath?: string; python?: string; env?: NodeJS.ProcessEnv; startMs?: number } = {}) {}
 
   async start(directory: string): Promise<void> {
-    const env: NodeJS.ProcessEnv = { ...(this.options.env ?? process.env), GDK_BACKEND: 'x11', NO_AT_BRIDGE: '1' }
+    const env: NodeJS.ProcessEnv = { ...(this.options.env ?? this.#personEnv), GDK_BACKEND: 'x11', NO_AT_BRIDGE: '1' }
     if (!env.DISPLAY) {
       throw new Error('No X display (DISPLAY is unset). The Linux card needs X11, or XWayland on a Wayland desktop.')
     }

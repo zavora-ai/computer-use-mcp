@@ -127,7 +127,7 @@ export interface MacosHelper {
     diffHold?: boolean
     /** 8.0, with `diff`: the comparison alone; nothing is encoded (`data` is empty). */
     diffOnly?: boolean
-    /** 7.8.1: draw the pointer into the capture (ScreenCaptureKit's own cursor, `--cursor`). */
+    /** 8.0: draw the pointer into the capture (ScreenCaptureKit's own cursor, `--cursor`). */
     cursor?: boolean
   }, signal?: AbortSignal): Promise<HelperCapture & { data: Buffer }>
   ocr(options: {
@@ -315,6 +315,11 @@ export function createMacosHelper(options: {
   /** A warm helper with no call for this long is stopped (default 30 s). */
   serveIdleMs?: number
   env?: NodeJS.ProcessEnv
+  /**
+   * 8.0 (roadmap 21a): the secret fields to paint black in a capture or an OCR read (screen points): password fields
+   * the accessibility tree marks. Their dots never reach a model, nor the text of a field that shows its secret.
+   */
+  masks?: (target: { windowId?: number; displayId?: number | 'main' }, signal?: AbortSignal) => Promise<HelperRegion[]>
 } = {}): MacosHelper {
   const platform = options.platform ?? process.platform
   const sourcePath = options.sourcePath ?? defaultHelperSourcePath()
@@ -535,6 +540,14 @@ export function createMacosHelper(options: {
     return parsed
   })
 
+  const pushMask = async (args: string[], target: { windowId?: number; displayId?: number | 'main' }, signal?: AbortSignal) => {
+    if (!options.masks) return
+    let rects: HelperRegion[] = []
+    try { rects = await options.masks(target, signal) } catch { rects = [] }
+    const valid = rects.filter(r => [r.x, r.y, r.width, r.height].every(Number.isFinite) && r.width > 0 && r.height > 0).slice(0, 40)
+    if (valid.length) args.push('--mask', valid.map(r => [r.x, r.y, r.width, r.height].map(v => Math.round(v)).join(',')).join(';'))
+  }
+
   return {
     ensure,
     supportsCapture: () => sck,
@@ -555,6 +568,7 @@ export function createMacosHelper(options: {
       if (width) args.push('--width', String(Math.round(width)))
       if (region) args.push('--region', [region.x, region.y, region.width, region.height].join(','))
       if (cursor) args.push('--cursor')
+      await pushMask(args, { ...(windowId !== undefined ? { windowId } : {}), ...(displayId !== undefined ? { displayId } : {}) }, signal)
       if (diff) {
         args.push('--diff')
         if (typeof diff === 'string') args.push('--diff-key', diff)
@@ -581,6 +595,7 @@ export function createMacosHelper(options: {
       if (region) args.push('--region', [region.x, region.y, region.width, region.height].join(','))
       if (languages?.length) args.push('--languages', languages.join(','))
       if (fast) args.push('--fast')
+      if (windowId !== undefined) await pushMask(args, { windowId }, signal)
       return await call(args, signal) as unknown as HelperOcr
     },
     async measure({ windowId, displayId, imagePath, region, mode, threshold, dark, rays, origin, rows, grid, rgb, target }, signal) {

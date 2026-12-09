@@ -96,7 +96,7 @@ export function placesOf(kind: ErrorKind, measured: Json, options: Pick<LoopOpti
       return { id: `row${row[0]}`, x: edge, y: row[0], e, ux: left ? -1 : 1, uy: 0 }
     })
   }
-  const grid = measured.grid as { x0?: number; y0?: number; step?: number } | undefined
+  const grid = measured.grid as { x0?: number; y0?: number; step?: number; step_y?: number } | undefined
   const values = measured.values as Array<Array<number | null>> | undefined
   const target = options.targetValues
   if (!grid || !values || !target) return { error: 'depth needs a measure in mode depth and target_values on the same grid' }
@@ -111,7 +111,7 @@ export function placesOf(kind: ErrorKind, measured: Json, options: Pick<LoopOpti
   values.forEach((row, j) => row.forEach((value, i) => {
     const wanted = target[j][i]
     if (value === null || wanted === null || wanted === undefined) return
-    places.push({ id: `cell${i},${j}`, x: (grid.x0 ?? 0) + i * (grid.step ?? 1), y: (grid.y0 ?? 0) + j * (grid.step ?? 1), e: wanted - value, ux: 0, uy: 0 })
+    places.push({ id: `cell${i},${j}`, x: (grid.x0 ?? 0) + i * (grid.step ?? 1), y: (grid.y0 ?? 0) + j * (grid.step_y ?? grid.step ?? 1), e: wanted - value, ux: 0, uy: 0 })
   }))
   return places
 }
@@ -138,10 +138,10 @@ export function smoothPlaces(places: readonly Place[], width: number): Place[] {
   })
 }
 
-export const summarise = (places: readonly Place[]): { max: number; rms: number } => {
+export const summarise = (places: readonly Place[], precise = false): { max: number; rms: number } => {
   if (!places.length) return { max: 0, rms: 0 }
   const abs = places.map(place => Math.abs(place.e))
-  const round = (value: number) => Math.round(value * 10_000) / 10_000
+  const round = (value: number) => precise ? Number(value.toPrecision(8)) : Math.round(value * 10_000) / 10_000
   return { max: round(Math.max(...abs)), rms: round(Math.sqrt(abs.reduce((sum, value) => sum + value * value, 0) / abs.length)) }
 }
 
@@ -543,9 +543,12 @@ export interface LoopCallbacks {
   steps(which: 'before_measure' | 'before_strokes'): Promise<ToolResult | undefined>
   aborted(): boolean
   now(): number
-  /** 8.0 (R4): undo the last `count` strokes; absent when the caller gave no undo key. */
-  undo?(count: number): Promise<void>
+  /** 8.0 (R4): undo the last `count` strokes; absent when the caller gave no undo key. Resolves to the failing step's
+   * result when an undo could not be sent (the person paused, the key was refused), else undefined. */
+  undo?(count: number): Promise<ToolResult | undefined>
   /** 8.0 (R4): the guarded number (a surface measure), or undefined when it could not be read. */
+  requireAllCells?: boolean
+  verifyUndo?: boolean
   guard?(): Promise<number | undefined>
 }
 
@@ -572,7 +575,7 @@ export async function runStrokeLoop(options: LoopOptions, callbacks: LoopCallbac
   }
   let seen = await look()
   if ('fail' in seen) return seen.fail
-  const first = summarise(seen.places)
+  const first = summarise(seen.places, callbacks.requireAllCells)
   const guardStart = options.guard && callbacks.guard ? await callbacks.guard() : undefined
   let guardNow = guardStart
   let undone = 0
@@ -622,11 +625,11 @@ export async function runStrokeLoop(options: LoopOptions, callbacks: LoopCallbac
     if (hook?.isError) return fail('step_failed', 'A step before the strokes failed.', { step: body(hook), start: first })
     const made = await callbacks.strokes(list)
     strokesMade += num(body(made).ran) ?? 0
-    if (made.isError) return fail(String(body(made).error ?? 'strokes_failed'), String(body(made).message ?? 'The strokes did not run.'), { start: first })
+    if (made.isError) return fail(String(body(made).error ?? 'strokes_failed'), String(body(made).message ?? 'The strokes did not run.'), { start: first, failed_batch: body(made) })
     const next = await look()
     if ('fail' in next) return next.fail
     const ran = num(body(made).ran) ?? list.length
-    const before = summarise(seen.places), after = summarise(next.places)
+    const before = summarise(seen.places, callbacks.requireAllCells), after = summarise(next.places, callbacks.requireAllCells)
     const work: Json = covering
       ? { rows: runs.length, ...(lastCover?.everyOtherRow ? { every_other_row: true } : {}), ...(lastCover?.deferred ? { deferred: lastCover.deferred } : {}) }
       : { places: planned.length }
@@ -651,15 +654,25 @@ export async function runStrokeLoop(options: LoopOptions, callbacks: LoopCallbac
     if (worse || guardBroke) {
       const why = guardBroke ? `the guarded measure reached ${guarded}` : `the error rose from ${before.rms} to ${after.rms}`
       if (options.worse === 'undo' && callbacks.undo) {
-        await callbacks.undo(ran)
+        const undoFailed = await callbacks.undo(ran)
+        if (undoFailed?.isError) {
+          const step = body(undoFailed)
+          return callbacks.verifyUndo
+            ? fail('sculpt_restore_failed', 'Blender undo failed; inspect the current mesh.', { step })
+            : fail('undo_failed', `Undoing round ${round + 1} failed (${String(step.error ?? 'error')}); its strokes may still be there. Look before going on.`, { step })
+        }
         strokesMade -= ran
         // the strokes did more than planned: take what they really did as the gain (at least double), and plan less
         gains.add = Math.max(gains.add * 2, shown(true) ?? 0); gains.remove = Math.max(gains.remove * 2, shown(false) ?? 0)
         undone++
         const again = await look()
         if ('fail' in again) return again.fail
+        if (callbacks.verifyUndo && (again.places.length !== prior.length || again.places.some((place, i) =>
+          place.id !== prior[i].id || Math.abs(place.e - prior[i].e) > 1e-7))) {
+          return fail('sculpt_restore_failed', 'Undo did not restore the measured depth field. Stop and inspect the checkpoint.')
+        }
         seen = again
-        rounds.push({ round, ...work, strokes: ran, undone: true, why, ...summarise(seen.places) })
+        rounds.push({ round, ...work, strokes: ran, undone: true, why, ...summarise(seen.places, callbacks.requireAllCells) })
         if (undone >= 2 || guardBroke) { stopped = `Round ${round + 1} was undone: ${why}.${undone >= 2 ? ' That is the second undone round.' : ''}`; break }
         continue
       }
@@ -691,8 +704,8 @@ export async function runStrokeLoop(options: LoopOptions, callbacks: LoopCallbac
     seen = next
     rounds.push({ round, ...work, strokes: ran, ...after, gain: { add: +gains.add.toFixed(4), remove: +gains.remove.toFixed(4) }, ...(guarded !== undefined ? { guard: guarded } : {}) })
   }
-  const last = summarise(seen.places)
-  const left = seen.places.filter(place => Math.abs(place.e) > options.tolerance && (place.e > 0 || options.remove)).length
+  const last = summarise(seen.places, callbacks.requireAllCells)
+  const left = seen.places.filter(place => Math.abs(place.e) > options.tolerance && (callbacks.requireAllCells || place.e > 0 || options.remove)).length
   const worst = [...seen.places].sort((a, b) => Math.abs(b.e) - Math.abs(a.e)).slice(0, 5).map(place => ({ at: [Math.round(place.x), Math.round(place.y)], error: Math.round(place.e * 10_000) / 10_000 }))
   return {
     payload: {

@@ -51,6 +51,13 @@ const K_AX_ERROR_ACTION_UNSUPPORTED: AXError = -25206;
 extern "C" {
     fn AXUIElementCreateApplication(pid: i32) -> AXUIElementRef;
     fn AXUIElementCreateSystemWide() -> AXUIElementRef;
+    fn AXUIElementCopyElementAtPosition(
+        application: AXUIElementRef,
+        x: f32,
+        y: f32,
+        element: *mut AXUIElementRef,
+    ) -> AXError;
+    fn AXUIElementGetPid(element: AXUIElementRef, pid: *mut i32) -> AXError;
     fn AXUIElementCopyAttributeValue(
         element: AXUIElementRef,
         attribute: CFStringRef,
@@ -890,6 +897,46 @@ pub fn get_focused_element() -> napi::Result<serde_json::Value> {
         "sensitivitySignals": sensitivity_signals,
         "bounds": { "x": x, "y": y, "width": w, "height": h },
         "actions": actions,
+    }))
+}
+
+/// 8.0: the accessibility element under a screen point (top-left screen points), or null: its role, label, value
+/// (none for a protected field), bounds and the pid of its app. Used to confirm a click on a labelled control
+/// (COMPUTER_USE_CONFIRM_LABELS) before it lands.
+#[napi]
+pub fn element_at_point(x: f64, y: f64) -> napi::Result<serde_json::Value> {
+    let sys = unsafe { AXUIElementCreateSystemWide() };
+    if sys.is_null() {
+        return Ok(serde_json::Value::Null);
+    }
+    unsafe { AXUIElementSetMessagingTimeout(sys, 0.5) };
+    let mut elem: AXUIElementRef = std::ptr::null_mut();
+    let err = unsafe { AXUIElementCopyElementAtPosition(sys, x as f32, y as f32, &mut elem) };
+    unsafe { CFRelease(sys as *const _) };
+    if is_permission_error(err) {
+        return Err(napi::Error::from_reason(ax_error_to_reason(err)));
+    }
+    if err != K_AX_ERROR_SUCCESS || elem.is_null() {
+        return Ok(serde_json::Value::Null);
+    }
+    let role = ax_copy_string(elem, "AXRole").unwrap_or_else(|| "AXUnknown".into());
+    let label = ax_copy_string(elem, "AXTitle")
+        .or_else(|| ax_copy_string(elem, "AXDescription"))
+        .or_else(|| ax_copy_string(elem, "AXHelp"));
+    let (sensitive, _signals) = sensitivity_of(elem, &role, label.as_deref());
+    let value = if sensitive { None } else { node_value_of(elem) };
+    let (ex, ey) = ax_copy_point(elem).unwrap_or((0.0, 0.0));
+    let (w, h) = ax_copy_size(elem).unwrap_or((0.0, 0.0));
+    let mut pid: i32 = 0;
+    unsafe { AXUIElementGetPid(elem, &mut pid) };
+    unsafe { CFRelease(elem as *const _) };
+    Ok(serde_json::json!({
+        "role": role,
+        "label": label,
+        "value": value,
+        "sensitive": sensitive,
+        "bounds": { "x": ex, "y": ey, "width": w, "height": h },
+        "pid": pid,
     }))
 }
 

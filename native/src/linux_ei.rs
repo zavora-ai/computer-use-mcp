@@ -199,6 +199,18 @@ pub fn point_in_regions(x: f64, y: f64, regions: &[(u32, u32, u32, u32)]) -> boo
         })
 }
 
+/// 8.0 (roadmap B3): while the agent works on its own X display (Xvfb), input goes there through XTest, whatever route
+/// the person's session uses (libei or ydotool would reach the person's screen instead).
+pub static AGENT_DISPLAY_INPUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Route input to the agent display (true) or back to the session's own route (false). Answers whether this platform
+/// has such a route (Linux only).
+#[napi_derive::napi]
+pub fn set_agent_display_input(on: bool) -> bool {
+    AGENT_DISPLAY_INPUT.store(on && cfg!(target_os = "linux"), std::sync::atomic::Ordering::SeqCst);
+    cfg!(target_os = "linux")
+}
+
 #[cfg(target_os = "linux")]
 pub use live::*;
 
@@ -273,8 +285,11 @@ mod live {
 
     static ROUTE: OnceLock<Route> = OnceLock::new();
 
-    /// The route this process uses, decided once.
+    /// The route this process uses, decided once (8.0: XTest while the agent display is on).
     pub fn route() -> Route {
+        if super::AGENT_DISPLAY_INPUT.load(std::sync::atomic::Ordering::SeqCst) {
+            return Route::Xtest;
+        }
         ROUTE
             .get_or_init(|| {
                 let preference = std::env::var("COMPUTER_USE_LINUX_INPUT").ok();

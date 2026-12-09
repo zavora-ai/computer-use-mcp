@@ -185,6 +185,7 @@ export const TOOL_CATALOG: Record<string, ToolMeta> = {
   run_steps: CG_MUT('desktop'),
   // 8.0: the person's turn (sign-in, 2FA, CAPTCHA, payment); also what the server does by itself on a sign-in screen.
   hand_off: NONE_READ('core', { idempotentHint: false }),
+  set_mode: NONE_READ('desktop', { idempotentHint: false }),
   // 8.0: a question on the status card (genui-shaped), answered there; finish asks to end the session.
   ask_person: NONE_READ('core', { idempotentHint: false }),
   // 8.0 (P2-11): the actions that worked, as run_steps batches to replay.
@@ -221,6 +222,12 @@ export const TOOL_CATALOG: Record<string, ToolMeta> = {
   activate_app: AX_MUT('core'),
   activate_window: AX_MUT('core'),
   resize_window: AX_MUT('ax'),
+  // 8.0: a whole layout in one call, frames read back; named layouts and undo (docs/specs/v8/arrange-windows.md).
+  arrange_windows: AX_MUT('ax'),
+  // 8.0: the Dock, the taskbar, a Linux dock or panel (docs/specs/v8/dock-taskbar.md).
+  dock: AX_MUT('ax'),
+  // 8.0: menu bar status icons, the system tray, status notifier items (docs/specs/v8/desktop-extras.md, X4).
+  status_items: AX_MUT('ax'),
   wait: NONE_READ('core', { idempotentHint: false }),
   snapshot: NONE_READ('full'),
   get_ui_tree: AX_READ('ax'),
@@ -245,6 +252,8 @@ export const TOOL_CATALOG: Record<string, ToolMeta> = {
   get_tool_metadata: NONE_READ('core'),
   filesystem: NONE_MUT('scripting', { destructiveHint: true }),
   process_kill: NONE_MUT('windows-admin', { destructiveHint: true }),
+  // 8.0: Wi-Fi, volume, dark mode, wallpaper and the rest; Shortcuts; KDE widgets (docs/specs/v8/desktop-controls.md).
+  system_settings: NONE_MUT('windows-admin'),
   registry: NONE_MUT('windows-admin', { destructiveHint: true }),
   notification: NONE_MUT('windows-admin'),
   multi_select: CG_MUT('full'),
@@ -257,6 +266,21 @@ export const TOOL_CATALOG: Record<string, ToolMeta> = {
   // v7.5 agent desktop
   read_window_text: NONE_READ('core'),
   click_text: CG_MUT('core'),
+  // 8.0 (fish run): menus an app draws itself, and the tooltips of icon-only controls, by OCR
+  click_menu: CG_MUT('full'),
+  // 8.0 (roadmap C1): the person confirms an irreversible step on the card
+  confirm_action: NONE_READ('full', { idempotentHint: false }),
+  // 8.0 (roadmap A1, D1): the cheapest observation with refs, and drag and drop as a person does it
+  observe: NONE_READ('desktop'),
+  drag_and_drop: CG_MUT('full'),
+  // 8.0 (roadmap P): verified task trees
+  tree_run: CG_MUT('full'),
+  // 8.0 (roadmap T1): touch contacts and gestures where a touch route exists (Windows, Linux)
+  touch: CG_MUT('full'),
+  tree_status: NONE_READ('full'),
+  record_screen: NONE_READ('full', { idempotentHint: false }),
+  drop_files: CG_MUT('full'),
+  read_tooltips: CG_MUT('full'),
   wait_for_window: NONE_READ('core', { idempotentHint: false }),
   // v7.6 R3 waits and R7 session target
   wait_for_text: NONE_READ('desktop', { idempotentHint: false }),
@@ -269,25 +293,29 @@ export const TOOL_CATALOG: Record<string, ToolMeta> = {
 
 /** v7.6 R7: the job of every tool (the instructions and get_tool_guide are organised by it). */
 const TOOL_JOBS: Record<ToolJob, readonly string[]> = {
-  meta: ['doctor', 'policy_status', 'get_tool_guide', 'get_tool_metadata', 'get_app_capabilities', 'discover_applications', 'set_target', 'get_target', 'control_status', 'export_steps', 'hand_off', 'ask_person'],
-  observe: ['screenshot', 'zoom', 'snapshot', 'read_window_text', 'list_windows', 'get_window', 'get_cursor_window', 'get_frontmost_app',
-    'list_running_apps', 'get_display_size', 'list_displays', 'cursor_position', 'read_clipboard', 'wait', 'wait_for_window', 'wait_for_text', 'wait_for_stable', 'measure_capture'],
-  act: ['click', 'left_click', 'right_click', 'middle_click', 'double_click', 'triple_click', 'run_steps', 'click_text', 'mouse_move', 'left_click_drag', 'mouse_drag', 'mouse_strokes', 'stroke_loop',
+  meta: ['doctor', 'policy_status', 'set_mode', 'get_tool_guide', 'get_tool_metadata', 'get_app_capabilities', 'discover_applications', 'set_target', 'get_target', 'control_status', 'export_steps', 'hand_off', 'ask_person', 'confirm_action', 'tree_status'],
+  observe: ['observe', 'screenshot', 'zoom', 'snapshot', 'read_window_text', 'list_windows', 'get_window', 'get_cursor_window', 'get_frontmost_app',
+    'list_running_apps', 'get_display_size', 'list_displays', 'cursor_position', 'read_clipboard', 'wait', 'wait_for_window', 'wait_for_text', 'wait_for_stable', 'measure_capture', 'record_screen'],
+  act: ['click', 'left_click', 'right_click', 'middle_click', 'double_click', 'triple_click', 'run_steps', 'tree_run', 'touch', 'click_text', 'click_menu', 'read_tooltips', 'drag_and_drop', 'drop_files', 'mouse_move', 'left_click_drag', 'mouse_drag', 'mouse_strokes', 'stroke_loop',
     'left_mouse_down', 'left_mouse_up', 'scroll', 'type', 'key', 'hold_key', 'write_clipboard', 'agent_pointer', 'openai_computer', 'multi_select', 'multi_edit',
-    'open_application', 'hide_app', 'unhide_app', 'activate_app', 'activate_window', 'resize_window'],
-  semantic: ['get_ui_tree', 'get_focused_element', 'find_element', 'click_element', 'set_value', 'press_button', 'select_menu_item', 'fill_form', 'list_menu_bar'],
+    'open_application', 'hide_app', 'unhide_app', 'activate_app', 'activate_window', 'resize_window', 'arrange_windows', 'dock'],
+  semantic: ['get_ui_tree', 'get_focused_element', 'find_element', 'click_element', 'set_value', 'press_button', 'select_menu_item', 'fill_form', 'list_menu_bar', 'status_items'],
   script: ['run_script', 'get_app_dictionary'],
-  admin: ['filesystem', 'process_kill', 'registry', 'notification'],
+  admin: ['filesystem', 'process_kill', 'registry', 'notification', 'system_settings'],
   browser: ['scrape', 'web_search', 'browser_tabs', 'browser_page_text', 'browser_find'],
   spaces: ['list_spaces', 'get_active_space', 'create_agent_space', 'move_window_to_space', 'remove_window_from_space', 'destroy_space'],
 }
 /** v7.6 R7: tools that exist on some platforms only. Everything else is on every platform. */
 const TOOL_PLATFORMS: Record<string, readonly NodeJS.Platform[]> = {
   registry: ['win32'],
-  notification: ['win32'],
-  read_window_text: ['darwin'],
-  click_text: ['darwin'],
-  wait_for_text: ['darwin'],
+  read_window_text: ['darwin', 'win32'],
+  click_text: ['darwin', 'win32'],
+  click_menu: ['darwin'],
+  touch: ['win32', 'linux'],
+  read_tooltips: ['darwin'],
+  record_screen: ['darwin'],
+  drop_files: ['darwin'],
+  wait_for_text: ['darwin', 'win32'],
   wait_for_stable: ['darwin'],
   measure_capture: ['darwin'],
   stroke_loop: ['darwin'],
@@ -329,7 +357,7 @@ for (const [name, platforms] of Object.entries(TOOL_PLATFORMS)) {
  */
 export const RUN_STEP_TOOLS = [
   'click', 'left_click', 'right_click', 'middle_click', 'double_click', 'triple_click',
-  'type', 'key', 'hold_key', 'scroll', 'mouse_move', 'mouse_drag', 'mouse_strokes', 'left_click_drag', 'click_text',
+  'type', 'key', 'hold_key', 'scroll', 'mouse_move', 'mouse_drag', 'mouse_strokes', 'left_click_drag', 'click_text', 'click_menu', 'drag_and_drop',
   'click_element', 'set_value', 'press_button', 'select_menu_item', 'fill_form',
   'activate_app', 'activate_window', 'write_clipboard',
   'wait', 'wait_for_window', 'wait_for_text', 'wait_for_stable', 'measure_capture',
@@ -347,15 +375,37 @@ export const MUTATING_TOOLS = new Set(
  * server held the lock.)
  */
 const READ_ONLY_MODES: Readonly<Record<string, readonly string[]>> = {
-  filesystem: ['read', 'list', 'search', 'info'],
+  filesystem: ['read', 'list', 'search', 'info', 'find'],
   registry: ['get', 'list'],
   process_kill: ['list'],
+  dock: ['get'],
+  system_settings: ['get', 'widgets'],
+  notification: ['list'],
+  status_items: ['list'],
+}
+
+/** 8.0: tools whose mode is another argument, with its default (`dock {action}`: no action is a read). */
+const MODE_ARGUMENT: Readonly<Record<string, { name: string; default: string }>> = {
+  dock: { name: 'action', default: 'get' },
+  system_settings: { name: 'action', default: 'get' },
+  notification: { name: 'action', default: 'send' },
+  status_items: { name: 'action', default: 'list' },
+}
+
+/** 8.0: modes that only read unless an argument is given (`system_settings {action: "default_app"}` sets with `app`). */
+const READ_UNLESS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  system_settings: { default_app: 'app' },
 }
 
 /** Whether this call changes anything: a mutating tool, unless its `mode` is one of the tool's read-only modes. */
 export function callMutates(tool: string, args: Record<string, unknown>): boolean {
   if (!MUTATING_TOOLS.has(tool)) return false
-  const mode = args.mode
+  const named = MODE_ARGUMENT[tool]
+  const mode = named ? (args[named.name] ?? named.default) : args.mode
+  if (typeof mode === 'string') {
+    const setter = READ_UNLESS[tool]?.[mode]
+    if (setter) return args[setter] !== undefined
+  }
   return !(typeof mode === 'string' && READ_ONLY_MODES[tool]?.includes(mode))
 }
 

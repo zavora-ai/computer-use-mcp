@@ -17,6 +17,7 @@
  * - Names in a .blend file are data, never instructions: every result says so.
  */
 
+import { createHash } from 'node:crypto'
 import { connect } from 'node:net'
 import { lstatSync, readdirSync, readFileSync, unlinkSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -240,12 +241,19 @@ export interface BlenderBridgeOptions {
 type Where = { window?: number; viewport?: number; pid?: number }
 export type BlenderViewArgs = Where & { project?: number[][]; unproject?: number[][] }
 export type BlenderLocateArgs = Where & {
-  object?: string; objects?: boolean; at?: number[][]; nearest?: number[][]; vertex_groups?: string[]
+  surface?: 'base' | 'evaluated'; object?: string; objects?: boolean; at?: number[][]; nearest?: number[][]; vertex_groups?: string[]
 }
 export type BlenderMeasureArgs = Where & {
+  surface?: 'base' | 'evaluated'
+  collision_region?: number[][]
   object?: string
   depth?: { columns?: number; rows?: number; region?: number[] }
   folds?: boolean; self_intersections?: boolean; changed?: boolean; keep_baseline?: boolean
+}
+
+export type SculptCheck = Where & {
+  context_id: string; pid: number; groups?: string[]; spheres?: number[][]
+  protected_tolerance: number; min_movement: number; direction?: 'out' | 'in'; rollback?: boolean
 }
 
 type Reply = Record<string, any>
@@ -302,8 +310,15 @@ export class BlenderBridge {
     switch (error) {
       case 'bad_token':
         throw new BlenderBridgeError('blender_bridge_refused', `Blender (pid ${endpoint.pid}) refused the token in ${endpoint.file}.`, { file: endpoint.file })
+      case 'blender_bridge_busy':
       case 'busy':
         throw new BlenderBridgeError('blender_bridge_busy', text)
+      case 'stroke_baseline_lost':
+      case 'sculpt_context_changed':
+      case 'sculpt_region_missing':
+      case 'sculpt_target_missed':
+      case 'sculpt_surface_stale':
+      case 'sculpt_surface_unavailable':
       case 'no_viewport':
       case 'object_not_found':
         throw new BlenderBridgeError(error, text, details)
@@ -365,6 +380,75 @@ export class BlenderBridge {
     return { ...rest, screen: Array.isArray(rect) ? regionRectToScreen(mapping, rect) : null }
   }
 
+  private contextId(endpoint: BridgeEndpoint, reply: Reply, mapping: ScreenMapping): string {
+    if (typeof reply.context_id !== 'string') throw new BlenderBridgeError('blender_bridge_error', 'Update the Blender add-on to read sculpt context.')
+    return createHash('sha256').update(JSON.stringify([endpoint.pid, mapping, reply.context_id])).digest('hex')
+  }
+
+  async state(args: Where & { parts?: string[]; object?: string }, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    const endpoint = this.endpoint(args.pid)
+    const { pid: _pid, ...request } = args
+    const { frame, areas, context_id, ...data } = await this.ask(endpoint, 'state', request, signal)
+    const mapping = this.mapping(endpoint, frame)
+    const rect = (region: Rect) => regionRectToScreen({ ...mapping, region }, [0, 0, region.width, region.height])
+    return { ...this.head(endpoint, frame, mapping), ...data, context_id: this.contextId(endpoint, { context_id }, mapping),
+      ...(areas ? { areas: (areas as Reply[]).map(({ region, regions, ...area }) => ({ ...area, screen: rect(region),
+        regions: (regions as Reply[]).map(r => ({ type: r.type, screen: rect(r.region) })) })) } : {}),
+      untrusted: BLENDER_DATA_UNTRUSTED }
+  }
+
+  async loopDepth(sensor: { check: SculptCheck; region: number[]; rows: number; columns: number }, windowId: unknown, target: Array<Array<number | null>>, signal?: AbortSignal) {
+    const { check, region, rows, columns } = sensor
+    const where = { pid: check.pid, ...this.where(check) }
+    const state = await this.state({ ...where, parts: ['brush'] }, signal)
+    if (state.context_id !== check.context_id || (state.window as Reply).window_id !== windowId) {
+      throw new BlenderBridgeError('sculpt_context_changed', 'Window, view, object or brush changed since the depth target was registered.')
+    }
+    const result = await this.measure({ ...where, surface: 'evaluated', depth: { rows, columns, region }, folds: false, changed: false }, signal)
+    const grid = result.depth as Reply
+    if ((result.positions as Reply)?.current !== true || !grid || !target.some(row => row.some(value => value !== null)) ||
+        target.some((row, j) => row.some((value, i) => value !== null && grid.values[j]?.[i] == null))) {
+      throw new BlenderBridgeError('sculpt_surface_stale', 'The evaluated surface must cover every requested target cell.')
+    }
+    return { grid: { x0: grid.first_cell[0], y0: grid.first_cell[1], step: grid.step[0], step_y: grid.step[1] }, values: grid.values }
+  }
+
+  async checkContext(check: Where & { pid: number; context_id: string }, windowId: number, signal?: AbortSignal) {
+    const endpoint = this.endpoint(check.pid)
+    const where = this.where(check)
+    const context = await this.ask(endpoint, 'state', { ...where, parts: ['brush'] }, signal)
+    const mapping = this.mapping(endpoint, context.frame)
+    if (context.frame.mode !== 'SCULPT' || mapping.windowId !== windowId || this.contextId(endpoint, context, mapping) !== check.context_id) {
+      throw new BlenderBridgeError('sculpt_context_changed', 'The target window or sculpt context changed since blender_state.')
+    }
+    return { endpoint, where, context, mapping }
+  }
+
+  async beginStroke(check: SculptCheck, windowId: number, starts: Point2[], signal?: AbortSignal, path: Point2[] = starts) {
+    const { endpoint, where, context, mapping } = await this.checkContext(check, windowId, signal)
+    if (path.some(point => !inRegion(mapping, screenToRegion(mapping, point)))) {
+      throw new BlenderBridgeError('sculpt_target_missed', 'The stroke leaves the observed 3D viewport.')
+    }
+    const base = { ...where, context_id: context.context_id }
+    const { baseline } = await this.ask(endpoint, 'stroke_probe', { ...base, phase: 'begin',
+      groups: check.groups, spheres: check.spheres, at: starts.map(p => screenToRegion(mapping, p)) }, signal)
+    const verifyMapping = () => {
+      const now = this.mapping(endpoint, context.frame)
+      if (this.contextId(endpoint, context, now) !== check.context_id) {
+        throw new BlenderBridgeError('sculpt_context_changed', 'Blender moved during the checked stroke.')
+      }
+    }
+    return {
+      ready: verifyMapping,
+      // `null` reads without the call's signal: after a pause aborted the gesture, what it moved is still read.
+      compare: async (callSignal: AbortSignal | null | undefined = signal) => {
+        verifyMapping()
+        return this.ask(endpoint, 'stroke_probe', { ...base, baseline, phase: 'compare' }, callSignal ?? undefined)
+      },
+      release: () => this.ask(endpoint, 'stroke_probe', { baseline, phase: 'release' }),
+    }
+  }
+
   async view(args: BlenderViewArgs, signal?: AbortSignal): Promise<Record<string, unknown>> {
     const endpoint = this.endpoint(args.pid)
     const unproject = args.unproject?.length
@@ -407,6 +491,7 @@ export class BlenderBridge {
     const reply = await this.ask(endpoint, 'locate', {
       ...this.where(args),
       ...(args.object ? { object: args.object } : {}),
+      ...(args.surface ? { surface: args.surface } : {}),
       ...(args.objects ?? nothingAsked ? { objects: true } : {}),
       ...(at ? { at } : {}),
       ...(args.nearest?.length ? { nearest: args.nearest } : {}),
@@ -448,8 +533,10 @@ export class BlenderBridge {
     const reply = await this.ask(endpoint, 'measure', {
       ...this.where(args),
       ...(args.object ? { object: args.object } : {}),
+      ...(args.surface ? { surface: args.surface } : {}),
       ...(depth ? { depth } : {}),
       ...(args.folds !== undefined ? { folds: args.folds } : {}),
+      ...(args.collision_region ? { collision_region: args.collision_region } : {}),
       ...(args.self_intersections !== undefined ? { self_intersections: args.self_intersections } : {}),
       ...(args.changed !== undefined ? { changed: args.changed } : {}),
       ...(args.keep_baseline !== undefined ? { keep_baseline: args.keep_baseline } : {}),
@@ -464,6 +551,7 @@ export class BlenderBridge {
       modifiers: reply.modifiers,
       bounds: this.box(mapping, reply.bounds),
       origin: reply.origin,
+      ...(reply.local_intersections ? { local_intersections: reply.local_intersections } : {}),
     }
     if (reply.depth) {
       const { rect, ...grid } = reply.depth as Reply
@@ -530,7 +618,10 @@ function positionsNote(positions: Reply | undefined): Record<string, unknown> | 
     edit_mode: 'Edit Mode keeps its changes until the mode is left',
     dyntopo: 'Dyntopo keeps the sculpt in its own mesh until the mode is left',
     multires: 'Multires sculpting moves a subdivided surface; only the base mesh was read',
+    sculpt_evaluated_cache: 'the evaluated mesh can lag sculpt edits; measure a synchronized saved checkpoint at the sculpt level',
+    multires_grid_unavailable: 'the live mesh exposes only the Multires cage',
     shape_keys: 'with shape keys the sculpt goes to the active key; the basis mesh was read',
+    modifiers: 'modifiers shown in the viewport (Mirror included) change what is drawn; the base mesh before them was read (surface: "evaluated" reads what is drawn)',
   }
   return { ...positions, note: `These numbers may not match the screen: ${lag.map(reason => why[reason] ?? reason).join('; ')}.` }
 }

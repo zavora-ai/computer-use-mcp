@@ -1,4 +1,4 @@
-// 7.8.1: what a mouse-and-keyboard-only Blender session needed (the Blender 5.3 features video). Modifiers held through
+// 8.0: what a mouse-and-keyboard-only Blender session needed (the Blender 5.3 features video). Modifiers held through
 // a click or scroll, keys held or pressed during a drag, pen pressure, and the numeric keypad. The native halves were
 // checked in Blender 5.3.0 on macOS 26.2; these tests pin the server's half with a fake native module.
 import assert from 'node:assert/strict'
@@ -78,7 +78,8 @@ test('click hold_keys refuses an unknown key with nothing pressed', async () => 
 test('scroll with modifiers: the native modified scroll on macOS, held keys elsewhere', async () => {
   const mac = fixture({ native: { mouseScrollModified: (...args) => mac.calls.push(['scrollModified', ...args]) } })
   const result = await mac.handler.handle('scroll', { coordinate: [5, 5], direction: 'up', amount: 2, modifiers: ['ctrl'] })
-  assert.deepEqual(mac.calls.at(-1), ['scrollModified', -2, 0, ['ctrl']])
+  // 8.0: CoreGraphics takes up as positive, so "up" by 2 is +2 on macOS (it was -2, which scrolled down).
+  assert.deepEqual(mac.calls.at(-1), ['scrollModified', 2, 0, ['ctrl']])
   assert.match(text(result), /with ctrl/)
 
   const linux = fixture({ platform: 'linux' })
@@ -205,4 +206,18 @@ test('type sends short text to Blender as key events on macOS, unless a mode is 
   const linux = fixture({ platform: 'linux', native })
   await linux.handler.handle('type', { text: 'hello', target_app: 'org.blenderfoundation.blender' })
   assert.deepEqual(typed, [['text', 'hello'], ['text', 'hello']])
+})
+
+test('8.0: scroll direction means the same on every platform; macOS gets CoreGraphics\' signs', async () => {
+  const mac = fixture()
+  await mac.handler.handle('scroll', { coordinate: [5, 5], direction: 'up', amount: 3 })
+  await mac.handler.handle('scroll', { coordinate: [5, 5], direction: 'down', amount: 3 })
+  await mac.handler.handle('scroll', { coordinate: [5, 5], direction: 'right', amount: 2 })
+  await mac.handler.handle('scroll', { coordinate: [5, 5], direction: 'down', delta_y: 4 })
+  assert.deepEqual(mac.calls.filter(c => c[0] === 'scroll'), [['scroll', 3, 0], ['scroll', -3, 0], ['scroll', 0, -2], ['scroll', -4, 0]],
+    'up and left are positive for CoreGraphics; delta_y keeps "positive is down"')
+  const linux = fixture({ platform: 'linux' })
+  await linux.handler.handle('scroll', { coordinate: [5, 5], direction: 'up', amount: 3 })
+  await linux.handler.handle('scroll', { coordinate: [5, 5], direction: 'right', amount: 2 })
+  assert.deepEqual(linux.calls.filter(c => c[0] === 'scroll'), [['scroll', -3, 0], ['scroll', 0, 2]], 'X11, libei and Windows take down and right as positive')
 })

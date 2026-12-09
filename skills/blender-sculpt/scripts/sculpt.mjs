@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { call, steps, q, shot, sleep, win, stats, body, client } from './lib.mjs'
+import { call, steps, q, shot, sleep, win, stats, body, client, bridgeRead } from './lib.mjs'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const hx = x => win.bounds.x + x, hy = () => win.bounds.y + 97   // the tool header's row, in window points
 const eye = (...args) => JSON.parse(execFileSync('python3', ['-I', path.join(HERE, 'eye.py'), ...args.map(String)], { maxBuffer: 1 << 26 }).toString())
@@ -27,7 +27,9 @@ export async function setBrush(label) {
   const hit = lines.find(l => l.text.trim().toLowerCase() === want) ?? lines.find(cut) ?? lines.find(l => l.text.toLowerCase().startsWith(want))
   if (!hit) { await call('key', { text: 'escape' }); throw new Error(`brush not found: ${label} in ${JSON.stringify(lines.map(l => l.text))}`) }
   await call('click', { coordinate: [r.screen_origin.x + hit.box.x + hit.box.w / 2, r.screen_origin.y + hit.box.y - 30] }); await sleep(500)
-  return (await q('import bpy\nres["brush"]=bpy.context.tool_settings.sculpt.brush.name')).brush
+  const state = body(await bridgeRead('blender_state', { parts: ['brush'] }))
+  if (state.brush?.name.toLowerCase() !== want) throw new Error('Brush selection did not take effect: ' + state.brush?.name)
+  return state.brush.name
 }
 /** One or more strokes in one batch: each is {path, modifiers?, pressure?, steps?}. Hover first, as a hand does. */
 export async function strokes(list) {

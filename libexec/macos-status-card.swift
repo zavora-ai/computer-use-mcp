@@ -31,10 +31,25 @@ struct CardFrame: Decodable {
     let reason: String?
     /// 7.8: the live watcher is looking at this target.
     let watching: CardWatching?
+    /// 8.0: record_screen is recording this target.
+    let recording: CardWatching?
+    /// 8.0: "background" when the agent works without taking the screen.
+    let mode: String?
     /// 8.0: the agent handed the desktop to the person (a sign-in, a 2FA code).
     let handoff: CardHandoff?
     /// 8.0: a question for the person (genui-shaped: title, rows, fields, buttons); the answer goes to answer.json.
     let question: CardQuestion?
+    /// 8.0: what about the machine needs attention (a low battery, a nearly full disk): icons beside the buttons.
+    let machine: [CardMachine]?
+}
+
+struct CardMachine: Decodable, Equatable {
+    let kind: String
+    let level: String
+    let text: String
+    let short: String
+    /// How full (0 to 1): the battery's charge, the disk's use. Drawn as a meter.
+    let meter: Double?
 }
 
 struct CardRow: Decodable { let label: String; let value: String }
@@ -153,6 +168,11 @@ final class Card {
     let recentLines: [NSTextField] = (0..<3).map { _ in NSTextField(labelWithString: "") }
     let pauseButton = FirstClickButton(title: "Pause", target: nil, action: nil)
     let stopButton = FirstClickButton(title: "Stop", target: nil, action: nil)
+    /// 8.0: the machine's alerts as chips, on a strip above the buttons that is there only while one stands.
+    let machineRow = NSView()
+    /// The strip's height: the card grows by it while the machine needs attention.
+    var machineStrip: CGFloat { shownMachine.isEmpty ? 0 : 26 }
+    var shownMachine: [CardMachine] = []
     var lastFrame: CardFrame?
     var control = "running"
 
@@ -214,6 +234,10 @@ final class Card {
             button.frame = NSRect(x: x, y: 10, width: button === stopButton ? 64 : 72, height: 24)
             effect.addSubview(button)
         }
+        machineRow.frame = NSRect(x: 16, y: 42, width: size.width - 32, height: 20)
+        machineRow.isHidden = true
+        effect.addSubview(machineRow)
+
         pauseButton.target = self
         pauseButton.action = #selector(togglePause)
         stopButton.target = self
@@ -249,7 +273,7 @@ final class Card {
         try? data.write(to: directory.appendingPathComponent("card.json"), options: .atomic)
     }
 
-    /// 7.8.1: the server asks the card to move off points where the agent is about to click, drag or point. The card
+    /// 8.0: the server asks the card to move off points where the agent is about to click, drag or point. The card
     /// is not in screen captures, so the agent aims at the app it sees beneath; without this the card took that input.
     var dodgeSeq = -1
     func checkDodge() {
@@ -340,9 +364,9 @@ final class Card {
         fieldControls = []
         questionId = question?.id
         guard let question = question, let content = panel.contentView else {
-            panel.allowsKey = false
+            giveKeyBack()
             recentLines.forEach { $0.isHidden = false }
-            resize(to: 150)
+            resize(to: 150 + machineStrip)
             return
         }
         recentLines.forEach { $0.isHidden = true }
@@ -376,7 +400,7 @@ final class Card {
             }
         }
         let gaps = CGFloat(items.count) * 4
-        let total = 66 + items.reduce(0) { $0 + $1.1 } + gaps + 34 + 44
+        let total = 66 + items.reduce(0) { $0 + $1.1 } + gaps + 34 + 44 + machineStrip
         resize(to: total)
         var y = total - 66
         for (view, height) in items {
@@ -402,10 +426,30 @@ final class Card {
             content.addSubview(button)
             questionViews.append(button)
         }
-        panel.allowsKey = fieldControls.contains { $0.1 is NSTextField }
-        if panel.allowsKey, let first = fieldControls.first(where: { $0.1 is NSTextField })?.1 {
+        if let first = fieldControls.first(where: { $0.1 is NSTextField })?.1 {
+            panel.allowsKey = true
             panel.makeKey()
             panel.makeFirstResponder(first)
+        } else {
+            giveKeyBack()
+        }
+    }
+
+    /// The question is answered or gone: give the keyboard back. A non-activating panel that was made key keeps the
+    /// keyboard after `canBecomeKey` turns false, while the frontmost app stays the one the agent targets, so every key
+    /// went to the card (seen live, 2026-11-28). Ordering the panel out ends its key status; activating the frontmost
+    /// app hands the keyboard to its key window.
+    func giveKeyBack() {
+        let wasKey = panel.isKeyWindow || panel.allowsKey
+        panel.makeFirstResponder(nil)
+        panel.allowsKey = false
+        guard wasKey else { return }
+        if panel.isKeyWindow {
+            panel.orderOut(nil)
+            panel.orderFrontRegardless()
+        }
+        if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != getpid(), !front.isTerminated {
+            front.activate(options: [.activateAllWindows])
         }
     }
 
@@ -422,8 +466,7 @@ final class Card {
         guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
         try? data.write(to: directory.appendingPathComponent("answer.json"), options: .atomic)
         questionViews.compactMap { $0 as? NSButton }.forEach { $0.isEnabled = false }
-        panel.makeFirstResponder(nil)
-        panel.allowsKey = false
+        giveKeyBack()
     }
 
     /// Change the card's height keeping its top edge, and lay the header out again.
@@ -441,7 +484,101 @@ final class Card {
         publishGeometry()
     }
 
+    /// One alert as a calm grey chip: only the icon carries the alert's colour (orange to warn, red when critical; a
+    /// battery is drawn to its charge in it), a meter in grey says how full, and the label is in the card's own
+    /// secondary text colour. James found tinted chips with coloured meters too loud (2026-12-09).
+    func machineChip(_ alert: CardMachine?, label text: String, tooltip: String) -> NSView {
+        let height: CGFloat = 20
+        let color: NSColor = alert == nil ? .secondaryLabelColor : alert!.level == "critical" ? .systemRed : .systemOrange
+        let chip = NSView()
+        chip.wantsLayer = true
+        chip.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.07).cgColor
+        chip.layer?.cornerRadius = height / 2
+        chip.toolTip = tooltip
+        var x: CGFloat = 7
+        func add(_ view: NSView, width: CGFloat, height viewHeight: CGFloat, gap: CGFloat = 4) {
+            view.frame = NSRect(x: x, y: ((height - viewHeight) / 2).rounded(), width: width, height: viewHeight)
+            chip.addSubview(view)
+            x += width + gap
+        }
+        func bar(_ width: CGFloat, _ barHeight: CGFloat, _ fill: NSColor, radius: CGFloat) -> NSView {
+            let view = NSView()
+            view.wantsLayer = true
+            view.layer?.backgroundColor = fill.cgColor
+            view.layer?.cornerRadius = radius
+            view.frame = NSRect(x: 0, y: 0, width: width, height: barHeight)
+            return view
+        }
+        if let alert, alert.kind == "battery" {
+            // A battery meter: the case, its charge in the alert's colour, and the terminal.
+            let level = CGFloat(min(1, max(0, alert.meter ?? 0)))
+            let body = NSView()
+            body.wantsLayer = true
+            body.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.45).cgColor
+            body.layer?.borderWidth = 1
+            body.layer?.cornerRadius = 2.5
+            let charge = bar(max(2, 15 * level), 6, color, radius: 1)
+            charge.frame.origin = NSPoint(x: 2, y: 2)
+            body.addSubview(charge)
+            add(body, width: 19, height: 10, gap: 0)
+            add(bar(1.5, 4, NSColor.labelColor.withAlphaComponent(0.45), radius: 0.75), width: 1.5, height: 4, gap: 5)
+        } else if let alert {
+            let symbols: [String: [String]] = ["disk": ["internaldrive"], "network": ["wifi.slash"], "thermal": ["thermometer.high", "thermometer"], "memory": ["memorychip"]]
+            let image = (symbols[alert.kind] ?? ["exclamationmark.circle"]).lazy.compactMap { NSImage(systemSymbolName: $0, accessibilityDescription: alert.text) }.first
+            if let image = image?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold)) {
+                let view = NSImageView(image: image)
+                view.contentTintColor = color
+                add(view, width: ceil(image.size.width), height: ceil(image.size.height))
+            }
+            if let meter = alert.meter {
+                // How full, in grey: the icon already says how urgent.
+                let track = bar(22, 5, NSColor.labelColor.withAlphaComponent(0.12), radius: 2.5)
+                track.addSubview(bar(max(5, 22 * CGFloat(min(1, max(0, meter)))), 5, NSColor.labelColor.withAlphaComponent(0.45), radius: 2.5))
+                add(track, width: 22, height: 5, gap: 5)
+            }
+        }
+        let label = NSTextField(labelWithString: text)
+        label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        label.textColor = alert == nil ? .tertiaryLabelColor : .secondaryLabelColor
+        label.sizeToFit()
+        add(label, width: ceil(label.frame.width), height: ceil(label.frame.height), gap: 0)
+        chip.frame = NSRect(x: 0, y: 0, width: ceil(x + 8), height: height)
+        return chip
+    }
+
+    func showMachine(_ alerts: [CardMachine]) {
+        guard alerts != shownMachine else { return }
+        // While a question shows, the strip does not come or go (its fields would move under the person's pointer);
+        // it follows once the question is answered.
+        if questionId != nil && shownMachine.isEmpty != alerts.isEmpty { return }
+        shownMachine = alerts
+        machineRow.subviews.forEach { $0.removeFromSuperview() }
+        machineRow.isHidden = alerts.isEmpty
+        let room = machineRow.frame.width
+        let gap: CGFloat = 6
+        var x: CGFloat = 0
+        for (index, alert) in alerts.enumerated() {
+            let chip = machineChip(alert, label: alert.short, tooltip: alert.text)
+            let rest = alerts.count - index - 1
+            // Keep room for a "+n" chip when more alerts follow; a chip that does not fit becomes part of it.
+            let reserve: CGFloat = rest > 0 ? 36 : 0
+            if x + chip.frame.width + reserve > room {
+                let hidden = Array(alerts[index...])
+                let more = machineChip(nil, label: "+\(hidden.count)", tooltip: hidden.map(\.text).joined(separator: "\n"))
+                more.frame.origin = NSPoint(x: x, y: 0)
+                machineRow.addSubview(more)
+                break
+            }
+            chip.frame.origin = NSPoint(x: x, y: 0)
+            machineRow.addSubview(chip)
+            x += chip.frame.width + gap
+        }
+        if questionId == nil { resize(to: 150 + machineStrip) }
+    }
+
     func render(frame: CardFrame?) {
+        // The strip first: a question that arrives with it is laid out around it.
+        showMachine(frame?.machine ?? [])
         showQuestion(frame?.question)
         let state = frame?.state ?? "running"
         let effective = control == "stopped" ? "stopped" : (control == "paused" ? "paused" : state)
@@ -470,6 +607,9 @@ final class Card {
             } else if frame?.reason == "takeover" {
                 title.stringValue = "You took over · \(elapsed)"
                 action.stringValue = "The agent waits while you use the mouse or keyboard, and resumes when you stop."
+            } else if frame?.recording != nil {
+                title.stringValue = "Agent paused · \(elapsed)"
+                action.stringValue = "The recording is paused and nothing is changed until you resume."
             } else if frame?.watching != nil {
                 title.stringValue = "Agent paused · \(elapsed)"
                 action.stringValue = "The watch sees nothing and nothing is changed until you resume."
@@ -494,6 +634,11 @@ final class Card {
                 dot.layer?.backgroundColor = NSColor.systemOrange.cgColor
                 title.stringValue = "Agent needs approval · \(elapsed)"
                 action.stringValue = current(frame) ?? "A gated action is waiting for the host's approval."
+            } else if let recording = frame?.recording, current(frame) == nil {
+                // 8.0: recording without acting: say what is recorded, and that Pause pauses it.
+                dot.layer?.backgroundColor = NSColor.systemRed.cgColor
+                title.stringValue = "Agent is recording this Mac · \(elapsedText(since: recording.since))"
+                action.stringValue = "Records \(recording.target). Pause pauses the recording; Stop ends it."
             } else if let watching = frame?.watching, current(frame) == nil {
                 // Watching without acting: say what it can see, and that Pause stops it seeing.
                 dot.layer?.backgroundColor = NSColor.systemPurple.cgColor
@@ -501,7 +646,7 @@ final class Card {
                 action.stringValue = "Sees \(watching.target). Pause and it sees nothing."
             } else {
                 dot.layer?.backgroundColor = NSColor.systemBlue.cgColor
-                title.stringValue = "Agent is using this Mac · \(elapsed)"
+                title.stringValue = (frame?.mode == "background" ? "Agent is working in the background · \(elapsed)" : "Agent is using this Mac · \(elapsed)") + (frame?.recording != nil ? " · recording" : "")
                 let keys = chordLabel(frame?.chord)
                 action.stringValue = current(frame) ?? (keys.map { "Idle · \($0) stops it from any app" } ?? "Idle")
             }
@@ -542,7 +687,7 @@ app.setActivationPolicy(.accessory)
 let card = Card()
 let timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { _ in card.tick() }
 RunLoop.main.add(timer, forMode: .common)
-// 7.8.1: a quick look for a move request, so a click under the card waits tens of milliseconds, not a whole tick.
+// 8.0: a quick look for a move request, so a click under the card waits tens of milliseconds, not a whole tick.
 let dodgeTimer = Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { _ in card.checkDodge() }
 RunLoop.main.add(dodgeTimer, forMode: .common)
 signal(SIGTERM) { _ in exit(0) }

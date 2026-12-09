@@ -81,9 +81,9 @@ test('the export keeps coordinates in the first frame, names dialogs by title an
   const [batch] = batches
   assert.equal(batch.target_app, APP)
   assert.deepEqual(batch.frame, [100, 100, 800, 600])
-  assert.deepEqual(batch.steps[0], { tool: 'click', args: { coordinate: [300, 200] }, expect: { changed: true, soft: true } })
+  assert.deepEqual(batch.steps[0], { tool: 'click', args: { coordinate: [300, 200] }, at_ms: 0, expect: { changed: true, soft: true } })
   assert.deepEqual(batch.steps[1].args.path, [[300, 200], [400, 200]], 'moved 40 right and 10 up: brought back into the first frame')
-  assert.deepEqual(batch.steps[2], { tool: 'click_text', args: { text: 'Save', match: 'exact', region: [0, 40, 240, 36], target_app: APP, target_title: 'Save As' }, expect: { changed: true, soft: true } })
+  assert.deepEqual(batch.steps[2], { tool: 'click_text', args: { text: 'Save', match: 'exact', region: [0, 40, 240, 36], target_app: APP, target_title: 'Save As' }, at_ms: 2, expect: { changed: true, soft: true } })
   assert.deepEqual(batch.steps[3].expect, { window: { kind: 'dialog', title: 'Save As' } })
   assert.equal(batch.steps[5].expect, undefined, 'a wait checks itself')
   assert.deepEqual(unchecked, [4])
@@ -146,9 +146,12 @@ test('a checked recording captures before and after, and notes the window that o
     assert.equal(body.recording, false)
     const steps = body.batches[0].steps
     assert.deepEqual(steps[0].expect, { changed: true, soft: true })
-    assert.equal(steps[1].expect, undefined, 'x changed nothing on screen')
-    assert.equal(steps[2].expect.window.title, 'Save As')
-    assert.deepEqual(body.unchecked, [1])
+    // 8.0 (18a): x changed nothing on screen, so it is a detour the replay leaves out (prune: false keeps it)
+    assert.deepEqual(body.pruned.map(p => [p.tool, p.why]), [['key', 'changed nothing']])
+    assert.equal(steps[1].expect.window.title, 'Save As')
+    const kept = payload(await client.callTool('export_steps', { since: started.since, prune: false }))
+    assert.equal(kept.batches[0].steps[1].expect, undefined, 'kept, and unchecked')
+    assert.deepEqual(kept.unchecked, [1])
   } finally { await client.close() }
 })
 
@@ -423,4 +426,23 @@ test('the guide-me prompt asks to point and wait, never to act', () => {
   assert.match(text, /Do not click, type or change anything/)
   assert.match(text, /agent_pointer/)
   assert.match(text, /wait_for_text, wait_for_stable or wait_for_window/)
+})
+
+test('8.0: a recording replays into the window it was made in, not another (larger) window of the same app', async () => {
+  // Seen live: the person's own TextEdit window was larger, so "the app's main window" was theirs and the frame check
+  // refused the replay. The export names the recorded window; run_steps aims the whole batch at it.
+  const native = fakeNative()
+  native.screen.window = { ...at(100, 100, 673, 439), title: 'v8-live.txt — Edited' }
+  native.screen.extra = [{ ...at(300, 140, 900, 700), windowId: 2, title: 'Untitled', isFocused: false }]
+  const exported = exportSteps([{ tool: 'click', args: { coordinate: [300, 200] }, checked: false, window: { windowId: 1, bundleId: APP, title: 'v8-live.txt — Edited', bounds: native.screen.window.bounds } }])
+  assert.equal(exported.batches[0].target_title, 'v8-live.txt', 'the edited mark is dropped')
+  const client = await connect(native)
+  try {
+    const replay = await client.callTool('run_steps', exported.batches[0])
+    assert.equal(replay.isError, undefined, JSON.stringify(payload(replay)))
+    assert.deepEqual(clicks(native), [[300, 200]], 'the click landed in the recorded window, in its frame')
+    const missing = await client.callTool('run_steps', { ...exported.batches[0], target_title: 'no such window' })
+    assert.equal(payload(missing).error, 'window_not_found')
+    assert.equal(clicks(native).length, 1, 'nothing ran')
+  } finally { await client.close() }
 })

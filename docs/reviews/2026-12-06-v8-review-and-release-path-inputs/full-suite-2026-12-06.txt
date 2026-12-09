@@ -1,0 +1,12 @@
+ℹ pen: roughness 0.08%, middle -3.1 off, presses 97, gain 0.0121
+✔ a round that makes it worse is undone and tried smaller; a rough surface stops the loop (0.423834ms)
+✔ the error read at the scale of the brush: a wide brush is given the wide miss, not the narrow one (2.845458ms)
+ℹ tests 887
+ℹ suites 0
+ℹ pass 885
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 2
+ℹ todo 0
+ℹ duration_ms 127362.68225
+exit 0

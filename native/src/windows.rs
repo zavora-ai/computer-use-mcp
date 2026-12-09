@@ -64,6 +64,9 @@ mod platform {
 #[cfg(target_os = "macos")]
 #[path = "windows_macos.rs"]
 mod platform;
+/// 8.0 (arrange_windows): the macOS halves of `crate::arrange`.
+#[cfg(target_os = "macos")]
+pub(crate) use platform::{display_work_areas, dock_items, set_window_frame};
 
 // ── Windows implementation ───────────────────────────────────────────────────
 #[cfg(target_os = "windows")]

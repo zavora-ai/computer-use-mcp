@@ -57,6 +57,8 @@ export function buildInstructions(platform: NodeJS.Platform, profile: ProfileNam
   }
   lines.push(`5. Coordinates last: screenshot or zoom, then ${only('click', 'type', 'key', 'scroll', 'mouse_drag').join(', ')} with target_app or target_window_id (or set_target once).`)
   lines.push('')
+  // 8.0 (roadmap A3): observe first; an image is the last way to look, not the first.
+  if (has('observe')) lines.push(`Look with observe first: it returns the window's controls with refs (${only('click', 'type', 'set_value', 'drag_and_drop').join(', ')} take a ref instead of coordinates; a ref that no longer matches is refused as stale_ref), or its text when the app draws its own UI, and only then an image. since: an earlier observation id returns only what changed.`)
   lines.push('Observation: screenshot captures one window when a target is set (full_screen: true for the whole screen); zoom reads a region; list_windows labels windows main, document, dialog, panel or toast. Waits replace sleep-and-screenshot loops: '
     + only('wait_for_window', 'wait_for_text', 'wait_for_stable', 'wait').join(', ') + '.')
   if (mac) {

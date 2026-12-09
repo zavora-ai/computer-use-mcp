@@ -29,6 +29,62 @@ const TOOL_GUIDE_TABLE: ToolGuidePattern[] = [
     explanation: 'Discover installed Office apps by name first, then use their returned targetApp IDs. Probe capabilities before scripting. Use AppleScript on macOS or supported PowerShell/COM automation on Windows; accessibility is a fallback.',
     fallbackSequence: ['list_windows', 'get_ui_tree', 'find_element', 'click_element'],
   },
+  {
+    // 8.0 (docs/specs/v8/arrange-windows.md): before the file routes, which also match "move" and "desktop".
+    pattern: /\b(side[- ]by[- ]side|split[- ]screen)\b|\b(arrange|tile|snap|layout)\b.*\b(windows?|apps?|screens?|displays?|monitors?)\b|\b(windows?|apps?)\b.*\b(left half|right half|other (display|monitor|screen)|external (display|monitor|screen)|second (display|monitor|screen))\b|\b(move|put)\b.*\b(to|on|onto) the (other|external|second|main|built[- ]in|left|right) (display|monitor|screen)\b|\b(save|restore) (my |the |a )?(window )?layout\b/i,
+    approach: 'accessibility',
+    toolSequence: ['list_windows', 'arrange_windows'],
+    explanation: 'arrange_windows places several windows in one call: each entry names a window (window_id, or app with title or nth), a display (main, largest, external, built-in, pointer, or an id) and a place (left-half, right-third, fill, top-right, center, or [x, y, w, h] fractions of the work area) or a state (minimized, maximized, fullscreen). Every frame is read back: verified, clamped (the app kept its own minimum size), not_found or refused. save: "name" keeps the layout, apply: "name" puts it back on whatever displays are connected, undo: true restores the last arrangement, confirm: true shows the plan on the status card first. It is in the ax and full profiles.',
+    fallbackSequence: ['resize_window'],
+  },
+  {
+    // 8.0 (docs/specs/v8/dock-taskbar.md): the Dock, the taskbar, a Linux dock or panel.
+    pattern: /\b(dock|taskbar|task bar)\b|\bpanel\b.*\b(hide|autohide|auto-hide|pin|unpin|move|size|position)\b|\b(hide|autohide|auto-hide|pin|unpin)\b.*\b(panel|dash)\b/i,
+    approach: 'accessibility',
+    toolSequence: ['dock'],
+    explanation: 'dock reads and changes the macOS Dock, the Windows taskbar or a Linux dock or panel. action "get" (the default) returns position, autohide, size, the pinned apps (and on macOS the running ones and their badges) and what this desktop can change; "set" with autohide, position, size (and magnification, show_recents on macOS; alignment on Windows 11) applies only what is given and reads each back; "pin" and "unpin" take app (index reorders); "undo" puts back the last change. Windows lets only the person pin an app: the reply says so, and hand_off asks them. It is in the ax and full profiles.',
+    fallbackSequence: ['run_script'],
+  },
+  {
+    // 8.0: system keys and system shortcuts by name, on every OS.
+    pattern: /\b(play|pause|resume|stop) (the )?(music|playback|media)\b|\b(next|previous) (track|song)\b|\bmedia keys?\b|\block (the |my )?(screen|computer|mac|pc|machine)\b|\bshow (the )?desktop\b|\bmission control\b|\btask view\b|\b(app|application|window) switcher\b|\bstart menu\b|\blaunchpad\b|\bnotification (center|centre)\b|\baction center\b|\bemoji (picker|panel|keyboard)\b|\brun dialog\b|\btask manager\b|\bforce quit\b|\bopen spotlight\b|\bsystem keys?\b|\bprint ?screen\b|\bkeyboard (back)?light\b/i,
+    approach: 'keyboard',
+    toolSequence: ['key'],
+    explanation: 'key takes system keys and shortcuts by name on every OS. Keys: volume_up, volume_down and mute (the volume is read back), play_pause, next_track, previous_track, brightness_up and brightness_down, keyboard_light_up/down/toggle, eject, the browser and launch keys, insert, printscreen, pause, menu. Shortcuts, each the OS\'s own default key: spotlight, app_switcher, show_desktop, overview (Mission Control, Task View), app_launcher (Start), notifications, screenshot, lock_screen (a command on Windows and Linux), task_manager, emoji_picker, run_dialog. A key or shortcut this OS lacks is refused with what does the job here. Nothing is focused first; delivery "pid" and background mode refuse them.',
+    fallbackSequence: ['system_settings'],
+  },
+  {
+    // 8.0 (docs/specs/v8/desktop-controls.md): shortcuts, the trash, the search index.
+    pattern: /\b(empty|emptying|move|put|send|throw|restore|recover)\b.*\b(trash|recycle bin)\b|\btrash (it|this|that|them|the (file|folder)s?)\b|\b(desktop )?shortcut (to|for|on)\b|\balias\b.*\bdesktop\b|\bspotlight\b|\bsearch (the )?index\b|\bwindows search\b/i,
+    approach: 'scripting',
+    toolSequence: ['filesystem'],
+    explanation: 'filesystem has desktop modes: shortcut (path is a file, folder, app or https URL; destination defaults to the Desktop: a Finder alias or .webloc, a .lnk or .url, a .desktop file), trash (the reply says where it went) and restore, empty_trash (the person confirms on the status card; it cannot be undone) and find (pattern, under path or home, through Spotlight, Windows Search or the desktop\'s index; when none answers it walks the folder and says so). It is in the scripting, windows-admin and full profiles.',
+    fallbackSequence: ['run_script'],
+  },
+  {
+    // 8.0 (docs/specs/v8/desktop-extras.md, X3): notifications.
+    pattern: /\b(notify|notifications?|toast|banner)\b/i,
+    approach: 'scripting',
+    toolSequence: ['notification'],
+    explanation: 'notification: action "send" (the default) with title and message shows one on every OS. On macOS, "list" returns the banners and alerts on screen (app, title, body, buttons, an id), and "open", "dismiss" or "press" with id (and button for press) act on one; codes in them are hidden, since a verification code is the person\'s. Windows and Linux keep other apps\' notifications from this server. It is in the windows-admin and full profiles.',
+    fallbackSequence: ['run_script'],
+  },
+  {
+    // 8.0 (X1, X2): open a file or link in an app; the clipboard beyond text.
+    pattern: /\bopen (the |this |that |a )?(file|folder|document|pdf|link|url)\b.*\b(in|with)\b|\bopen\b.*\.(pdf|docx?|xlsx?|pptx?|png|jpe?g|txt|csv|md|html?)\b|\b(copy|paste)\b.*\b(image|picture|screenshot|files?)\b|\bclipboard\b.*\b(image|picture|files?)\b/i,
+    approach: 'scripting',
+    toolSequence: ['open_application'],
+    explanation: 'open_application with path opens a file, a folder or an http(s) or mailto link, in bundle_id when given, else in the app that opens it; scripts, installers and programs are refused (run_script for those). read_clipboard returns copied files as paths and a copied image as a PNG file (and the image when small); write_clipboard takes image (a file) or files (paths), ready to paste.',
+    fallbackSequence: ['read_clipboard', 'write_clipboard'],
+  },
+  {
+    // 8.0: system settings, a Shortcuts shortcut, KDE widgets.
+    pattern: /\b(wi-?fi|wireless|bluetooth|volume|mute|unmute|dark mode|light mode|appearance|wallpaper|desktop (picture|background)|do not disturb|focus mode|brightness|keyboard (layout|language)|input (source|language|method)|microphone|mic|speakers?|headphones?|sound (output|input|device)|audio (output|input|device)|output device|input device)\b|\bdefault (app|application|browser|mail|email|web browser)\b|\bopens? (with|in) by default\b|\b(run|start) (a |the |my )?shortcuts?\b|\bwidgets?\b/i,
+    approach: 'scripting',
+    toolSequence: ['system_settings'],
+    explanation: 'system_settings: action "get" (the default) reads Wi-Fi, the network, volume, mute, dark mode, the wallpaper, Do Not Disturb, Bluetooth, brightness, the keyboard input source, the sound output and input devices and the microphone volume and mute, lists what can be chosen in options, and lists what this system cannot change and why; "set" applies the ones given and reads each back (input_source, output_device and input_device take an id or name from options); "undo" puts back the last change. action "default_app" with type (pdf, application/pdf, mailto:, browser) says which app opens it and which can; with app it makes that one the default (macOS asks the person before a new web browser; Windows lets only the person choose). Turning Wi-Fi off asks the person first and it comes back on after restore_after_s. On macOS, Focus, Bluetooth and brightness have no public API: run a shortcut the person made (action "run_shortcut"), or for brightness press key brightness_up or brightness_down. Widgets: KDE Plasma only (widgets, add_widget, remove_widget). It is in the windows-admin and full profiles.',
+    fallbackSequence: ['run_script'],
+  },
   // ── Windows-specific entries (checked first on Windows) ─────────────────
   ...(process.platform === 'win32' ? [
     {
@@ -72,13 +128,6 @@ const TOOL_GUIDE_TABLE: ToolGuidePattern[] = [
       toolSequence: ['process_kill'],
       explanation:
         'Use process_kill to list or terminate processes by name or PID.',
-    },
-    {
-      pattern: /\b(notify|notification|alert|toast)\b/i,
-      approach: 'scripting' as AutomationApproach,
-      toolSequence: ['notification'],
-      explanation:
-        'Use the notification tool to send Windows toast notifications.',
     },
   ] as ToolGuidePattern[] : []),
   // ── macOS-specific entries ──────────────────────────────────────────────
@@ -156,7 +205,7 @@ const TOOL_GUIDE_TABLE: ToolGuidePattern[] = [
     approach: 'coordinate' as AutomationApproach,
     toolSequence: ['list_windows', 'read_window_text', 'click_text'],
     explanation:
-      'Apps that draw their own UI (Unreal, Blender, games) expose almost no accessibility tree. list_windows labels the main window, dialogs and toasts; read_window_text OCRs a window (covered or not, without activating it) into lines with window boxes (screen = screen_origin + box); wait_for_text waits for a line to appear or go; click_text clicks text by what it says. On macOS, delivery: "pid" sends input without taking focus while the user works; key accepts "grave"/"tilde" and type mode "keys" sends real key events for consoles.',
+      'Apps that draw their own UI (Unreal, Blender, games) expose almost no accessibility tree. If the app has its own MCP server (Blender\'s and Unreal\'s do), use it for anything its API can do (objects, transforms, materials, scene reads) and use this server only for what it cannot: viewport strokes, menus with no API, and checking what is on screen. list_windows labels the main window, dialogs and toasts; read_window_text OCRs a window (covered or not, without activating it) into lines with window boxes (screen = screen_origin + box); wait_for_text waits for a line to appear or go; click_text clicks text by what it says. On macOS, delivery: "pid" sends input without taking focus while the user works; key accepts "grave"/"tilde" and type mode "keys" sends real key events for consoles.',
     fallbackSequence: ['screenshot', 'zoom', 'click'],
     platform: 'darwin',
   },
