@@ -19,7 +19,7 @@ import type { TargetStateController } from './target-state.js'
 import { listClassifiedWindows, resolveAppWindow, titleMatches, type WindowKind } from './window-select.js'
 import { SCREEN_TEXT_UNTRUSTED } from './untrusted.js'
 
-export const AGENT_DESKTOP_TOOLS = new Set(['read_window_text', 'click_text', 'wait_for_window', 'wait_for_text', 'wait_for_stable'])
+export const AGENT_DESKTOP_TOOLS = new Set(['read_window_text', 'click_text', 'click_menu', 'read_tooltips', 'wait_for_window', 'wait_for_text', 'wait_for_stable'])
 export const WAIT_FOR_WINDOW_POLL_MS = 250
 export const WAIT_FOR_TEXT_POLL_MS = 500
 export const WAIT_FOR_TEXT_MIN_POLL_MS = 200
@@ -36,11 +36,21 @@ export interface AgentDesktopContext {
   native: NativeModule
   targets: TargetStateController
   helper?: MacosHelper
+  /**
+   * 8.0 (Windows): OCR of a window through Windows.Media.Ocr, boxes in window-image pixels as the macOS helper gives
+   * them. read_window_text, click_text and wait_for_text use it where there is no macOS helper.
+   */
+  windowsOcr?: (options: { windowId: number; region?: { x: number; y: number; width: number; height: number }; languages?: string[] }, signal?: AbortSignal) => Promise<HelperOcr>
   input?: InputHandler
   platform?: NodeJS.Platform
   signal?: AbortSignal
   sleepAbortable(milliseconds: number, signal?: AbortSignal): Promise<boolean>
   now?: () => number
+  /**
+   * 8.0: what appeared in a window since the action before (boxes in window points), once it has stopped changing;
+   * undefined when nothing noted the window before that action (run_steps does, for a click_text step with `appeared`).
+   */
+  appearedIn?(windowId: number): Promise<{ changed: boolean; boxes: number[][] } | undefined>
 }
 
 export interface TextLine {
@@ -101,6 +111,20 @@ export function textCore(text: string): { text: string; start: number } {
   return { text: core, start: lead }
 }
 
+/** A label the app cut short: it ends in an ellipsis. */
+export const cutShort = (text: string): boolean => /(\.{2,}|…)\s*$/.test(text)
+
+/**
+ * 8.0: among several lines that contain the text, the one that IS the text ("Crease", not "Crease Polish"). Used when
+ * the caller did not say which match it wants. Returns the index into `matches`, or 0.
+ */
+export function preferWhole(matches: readonly TextMatch[], query: string): number {
+  const needle = textCore(query.trim().toLowerCase()).text
+  if (!needle) return 0
+  const whole = matches.findIndex(match => textCore(match.line.text.toLowerCase()).text === needle)
+  return whole >= 0 ? whole : 0
+}
+
 /** For a text_not_found reply: the lines that contain the text, which is usually where a near miss is. */
 export function similarLines(lines: readonly TextLine[], query: string): string[] {
   const needle = (textCore(query).text || query).toLowerCase()
@@ -132,6 +156,8 @@ export function findText(
       // Fold first (it reads the "°" after an O), then drop the end symbols; both keep offsets into the line.
       const core = textCore(fold(line.text.toLowerCase()))
       if (core.text && core.text === needleCore) { start = core.start; length = core.text.length }
+      // 8.0: a label cut short on screen ("Clay St..." under a brush thumbnail) is the name it starts.
+      else if (cutShort(line.text) && core.text.length >= 4 && needleCore.startsWith(core.text)) { start = core.start; length = core.text.length }
     } else if (mode === 'contains') {
       start = fold(line.text.toLowerCase()).indexOf(needle)
       length = needle.length
@@ -156,7 +182,7 @@ export function findText(
   })
 }
 
-function targetWindow(args: Record<string, unknown>, context: AgentDesktopContext): WindowRecord {
+export function targetWindow(args: Record<string, unknown>, context: Pick<AgentDesktopContext, "native" | "targets">): WindowRecord {
   const native = context.native
   if (typeof args.target_window_id === 'number') {
     const window = native.getWindow(args.target_window_id)
@@ -184,8 +210,13 @@ function targetWindow(args: Record<string, unknown>, context: AgentDesktopContex
   return window
 }
 
+/** 8.0: the tools that read text on Windows too. */
+const WINDOWS_OCR_TOOLS = new Set(['read_window_text', 'click_text', 'wait_for_text'])
+
 /** The platform and helper checks every tool that reads window pixels needs. */
 function preflight(tool: string, context: AgentDesktopContext): ToolResult | undefined {
+  // 8.0: on Windows the OCR tools read through Windows.Media.Ocr (wait_for_stable and the rest stay macOS-only).
+  if ((context.platform ?? process.platform) === 'win32' && context.windowsOcr && WINDOWS_OCR_TOOLS.has(tool)) return undefined
   if ((context.platform ?? process.platform) !== 'darwin') {
     return platformUnsupported(tool, 'macOS (Vision OCR / ScreenCaptureKit)',
       'Use screenshot or zoom and read the image, or get_ui_tree/find_element where the app exposes accessibility.')
@@ -206,7 +237,9 @@ function helperFailureResult(tool: string, error: unknown): ToolResult {
       ? ['Enable your agent host in System Settings > Privacy & Security > Screen & System Audio Recording, then restart it.']
       : error.code === 'sck_unavailable'
         ? ['Window capture needs macOS 14 or later; use screenshot/zoom instead.']
-        : ['Run doctor for the agent_helper check.'],
+        : error.code === 'ocr_unavailable'
+          ? ['Windows OCR needs a language with Optical character recognition: Settings > Time & language > Language & region, add one, then retry; or use screenshot and zoom.']
+          : ['Run doctor for the agent_helper check.'],
   })
 }
 
@@ -228,13 +261,49 @@ async function ocrWindow(
   const languages = Array.isArray(args.languages) ? (args.languages as unknown[]).filter((v): v is string => typeof v === 'string') : undefined
   let ocr: HelperOcr
   try {
-    ocr = await context.helper!.ocr({ windowId: window.windowId, region, languages, fast }, context.signal)
+    ocr = context.helper
+      ? await context.helper.ocr({ windowId: window.windowId, region, languages, fast }, context.signal)
+      : await context.windowsOcr!({ windowId: window.windowId, ...(region ? { region } : {}), ...(languages ? { languages } : {}) }, context.signal)
   } catch (error) {
     return helperFailureResult(tool, error)
   }
   const minConfidence = typeof args.min_confidence === 'number' ? args.min_confidence : 0
   const lines = mapOcrLines(ocr, window.bounds).filter(line => line.confidence >= minConfidence)
   return { window, lines, ...(ocr.ocrMs !== undefined ? { ocrMs: ocr.ocrMs } : {}) }
+}
+
+/**
+ * 8.0 (v8 plan 29c): read a large window again in overlapping tiles at full resolution. Vision misses small text in a
+ * whole-window read (seen in Blender: a menu item and a panel label at 11 px); in a tile the same text is larger
+ * relative to the image. Only on a miss, and only for windows big enough to gain. Boxes come back in window points.
+ */
+export async function ocrTiles(args: Record<string, unknown>, context: AgentDesktopContext, window: WindowRecord): Promise<TextLine[] | undefined> {
+  const { width, height } = window.bounds
+  if (!context.helper || width * height < 640 * 400) return undefined
+  const columns = Math.min(4, Math.max(2, Math.ceil(width / 800)))
+  const rows = Math.min(4, Math.max(2, Math.ceil(height / 600)))
+  const tileW = width / columns, tileH = height / rows, pad = 24
+  const languages = Array.isArray(args.languages) ? (args.languages as unknown[]).filter((v): v is string => typeof v === 'string') : undefined
+  const minConfidence = typeof args.min_confidence === 'number' ? args.min_confidence : 0
+  const lines: TextLine[] = []
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      if (context.signal?.aborted) return undefined
+      const x = Math.max(0, column * tileW - pad), y = Math.max(0, row * tileH - pad)
+      const region = { x, y, width: Math.min(width - x, tileW + 2 * pad), height: Math.min(height - y, tileH + 2 * pad) }
+      let ocr: HelperOcr
+      try { ocr = await context.helper.ocr({ windowId: window.windowId, region, languages, fast: false }, context.signal) } catch { return undefined }
+      for (const line of mapOcrLines(ocr, window.bounds)) {
+        if (line.confidence < minConfidence) continue
+        // A line read twice where tiles overlap is kept once.
+        const cx = line.box.x + line.box.w / 2, cy = line.box.y + line.box.h / 2
+        const twin = lines.some(seen => seen.text === line.text
+          && Math.abs(seen.box.x + seen.box.w / 2 - cx) <= Math.max(6, line.box.h) && Math.abs(seen.box.y + seen.box.h / 2 - cy) <= Math.max(4, line.box.h / 2))
+        if (!twin) lines.push(line)
+      }
+    }
+  }
+  return lines
 }
 
 const windowSummary = (window: WindowRecord) => ({
@@ -327,6 +396,22 @@ async function waitForText(args: Record<string, unknown>, context: AgentDesktopC
       })
     }
     if (gone && matches.length === 0) return okJson({ gone: true, waitedMs, polls, reads, window: windowSummary(result.window) })
+    if (waitedMs >= timeoutMs && !gone && !regionArg(args)) {
+      // 8.0: one read in tiles before giving up, for small text a whole-window read misses.
+      const more = await ocrTiles(args, context, result.window)
+      const tiledMatches = more ? findText(more, text, mode, screenOrigin(result.window)) : []
+      if (tiledMatches.length > 0) {
+        const first = tiledMatches[0]
+        return okJson({
+          found: true, waitedMs: now() - started, polls, reads, read: 'tiles',
+          match: { text: first.line.text, matched: first.matched, confidence: first.line.confidence, box: first.line.box, screen: first.point },
+          matches: tiledMatches.length,
+          window: windowSummary(result.window),
+          screen_origin: screenOrigin(result.window),
+          untrusted: SCREEN_TEXT_UNTRUSTED,
+        })
+      }
+    }
     if (waitedMs >= timeoutMs) {
       return errJson({
         error: 'timeout', waitedMs, polls, reads, text, match: mode, gone,
@@ -338,6 +423,136 @@ async function waitForText(args: Record<string, unknown>, context: AgentDesktopC
     }
     if (await pace(context, pollMs, pollStarted, waitedMs, timeoutMs)) return errJson({ error: 'cancelled', waitedMs: now() - started, polls })
   }
+}
+
+/** Lines in `after` that were not in `before` (same text, centre within a few points): what a menu or tooltip added. */
+function addedLines(before: readonly TextLine[], after: readonly TextLine[]): TextLine[] {
+  const centre = (line: TextLine) => [line.box.x + line.box.w / 2, line.box.y + line.box.h / 2]
+  return after.filter(line => {
+    const [x, y] = centre(line)
+    return !before.some(seen => {
+      const [sx, sy] = centre(seen)
+      return seen.text === line.text && Math.abs(sx - x) <= 6 && Math.abs(sy - y) <= 6
+    })
+  })
+}
+
+/**
+ * 8.0 (fish run, need 5): walk a menu an app draws itself. Open it (a key at the pointer, a click at a point, or a click
+ * on text), then for each label find it by OCR among what appeared since the level before (so a word elsewhere in the
+ * window, a header's "General", is never taken for the menu's), the nearest to where the menu opened; hover it (a
+ * submenu opens on hover: the pointer moves along the row first, then down, so the submenu does not close on the way),
+ * and click the last. A miss closes the menu with Escape and says what the menu showed.
+ */
+async function clickMenu(args: Record<string, unknown>, context: AgentDesktopContext): Promise<ToolResult> {
+  const tool = 'click_menu'
+  const path = Array.isArray(args.path) ? (args.path as unknown[]).filter((v): v is string => typeof v === 'string' && v.trim().length > 0).map(v => v.trim()) : []
+  if (path.length === 0) throw new Error('Invalid path: expected the menu labels, outermost first')
+  if (!context.input) return errJson({ error: 'input_unavailable', tool })
+  const blocked = preflight(tool, context)
+  if (blocked) return blocked
+  let window = targetWindow(args, context)
+  const target = { target_window_id: window.windowId, ...(args.focus_strategy !== undefined ? { focus_strategy: args.focus_strategy } : {}) }
+  const hoverMs = clampMs(args.hover_ms, 350, 50, 2000)
+  const read = async (): Promise<TextLine[] | ToolResult> => {
+    const result = await ocrWindow(tool, { target_window_id: window.windowId, ...(Array.isArray(args.languages) ? { languages: args.languages } : {}) }, context)
+    if ('content' in result) return result
+    window = result.window
+    return result.lines
+  }
+  const nearest = (matches: TextMatch[], to: { x: number; y: number }) =>
+    matches.slice().sort((a, b) => Math.hypot(a.point.x - to.x, a.point.y - to.y) - Math.hypot(b.point.x - to.x, b.point.y - to.y))[0]
+  let anchor = Array.isArray(args.at) && args.at.length === 2
+    ? { x: Number(args.at[0]), y: Number(args.at[1]) }
+    : { x: window.bounds.x + window.bounds.width / 2, y: window.bounds.y + window.bounds.height / 2 }
+  const open = args.open && typeof args.open === 'object' ? args.open as { key?: unknown; click?: unknown; text?: unknown } : {}
+  let before = await read()
+  if (!Array.isArray(before)) return before
+  if (typeof open.text === 'string' && open.text) {
+    const match = nearest(findText(before, open.text, 'exact', screenOrigin(window)).concat(findText(before, open.text, 'contains', screenOrigin(window))), anchor)
+    if (!match) return errJson({ error: 'text_not_found', tool, text: open.text, seen: before.slice(0, 40).map(l => l.text), untrusted: SCREEN_TEXT_UNTRUSTED })
+    await context.input.clickAt({ ...match.point, screen: true }, 'left', 1, tool, { ...args, ...target })
+    anchor = match.point
+  } else if (Array.isArray(open.click) && open.click.length === 2) {
+    anchor = { x: Number(open.click[0]), y: Number(open.click[1]) }
+    await context.input.clickAt({ ...anchor, screen: true }, 'left', 1, tool, { ...args, ...target })
+  } else {
+    await context.input.handle('mouse_move', { coordinate: [anchor.x, anchor.y], ...target }, context.signal)
+    if (typeof open.key === 'string' && open.key) await context.input.handle('key', { text: open.key, ...target }, context.signal)
+  }
+  if (await context.sleepAbortable(hoverMs, context.signal)) return errJson({ error: 'cancelled', tool })
+  const walked: Array<{ label: string; matched: string; screen: { x: number; y: number } }> = []
+  for (const [index, label] of path.entries()) {
+    let after = await read()
+    if (!Array.isArray(after)) return after
+    let fresh = addedLines(before, after)
+    const pick = (lines: TextLine[]) => {
+      const exact = findText(lines, label, 'exact', screenOrigin(window))
+      return nearest(exact.length ? exact : findText(lines, label, 'contains', screenOrigin(window)), anchor)
+    }
+    let chosen = pick(fresh)
+    if (!chosen) {
+      // small menu text a whole-window read missed: read in tiles, and still only what is new
+      const tiled = await ocrTiles(args, context, window)
+      if (tiled) { after = tiled; fresh = addedLines(before, tiled); chosen = pick(fresh) }
+    }
+    if (!chosen) {
+      try { await context.input.handle('key', { text: 'escape', ...target }, context.signal) } catch { /* the menu may already be gone */ }
+      return errJson({
+        error: 'menu_item_not_found', tool, label, step: index, path, walked,
+        appeared: fresh.slice(0, 30).map(line => line.text),
+        similar: similarLines(fresh.length ? fresh : after, label),
+        message: fresh.length ? `"${label}" was not among what the menu showed; the menu was closed.` : 'Nothing new appeared: the menu did not open (or closed). Check open and at.',
+        untrusted: SCREEN_TEXT_UNTRUSTED,
+      })
+    }
+    const point = chosen.point
+    const last = index === path.length - 1
+    if (last) {
+      await context.input.clickAt({ ...point, screen: true }, 'left', 1, tool, { ...args, ...target })
+    } else {
+      await context.input.handle('mouse_move', { coordinate: [point.x, anchor.y], ...target }, context.signal)
+      if (await context.sleepAbortable(80, context.signal)) return errJson({ error: 'cancelled', tool })
+      await context.input.handle('mouse_move', { coordinate: [point.x, point.y], ...target }, context.signal)
+      if (await context.sleepAbortable(hoverMs, context.signal)) return errJson({ error: 'cancelled', tool })
+    }
+    walked.push({ label, matched: chosen.line.text, screen: point })
+    before = after
+    anchor = point
+  }
+  return okJson({ clicked: path[path.length - 1], path: walked, window: windowSummary(window), untrusted: SCREEN_TEXT_UNTRUSTED })
+}
+
+/**
+ * 8.0 (fish run, need 8): name icon-only controls by their tooltips. For each point: move there, read the area around
+ * it at once (before a tooltip shows), wait, read it again; the lines that appeared are the tooltip.
+ */
+async function readTooltips(args: Record<string, unknown>, context: AgentDesktopContext): Promise<ToolResult> {
+  const tool = 'read_tooltips'
+  const points = Array.isArray(args.points) ? (args.points as unknown[]).filter((p): p is number[] => Array.isArray(p) && p.length >= 2) : []
+  if (points.length === 0) throw new Error('Invalid points: expected [x, y] screen points')
+  if (!context.input) return errJson({ error: 'input_unavailable', tool })
+  const blocked = preflight(tool, context)
+  if (blocked) return blocked
+  const window = targetWindow(args, context)
+  const waitMs = clampMs(args.wait_ms, 900, 100, 5000)
+  const tips: Array<{ point: number[]; text: string; lines: string[] }> = []
+  for (const [x, y] of points) {
+    // the area a tooltip appears in: around and below the pointer, in window points, inside the window
+    const wx = x - window.bounds.x, wy = y - window.bounds.y
+    const rx = Math.max(0, wx - 260), ry = Math.max(0, wy - 60)
+    const region = [rx, ry, Math.min(window.bounds.width - rx, 560), Math.min(window.bounds.height - ry, 260)]
+    await context.input.handle('mouse_move', { coordinate: [x, y], target_window_id: window.windowId }, context.signal)
+    // the same (accurate) recognition both times, so a line read twice is not mistaken for a new one
+    const quick = await ocrWindow(tool, { target_window_id: window.windowId, region }, context, false)
+    if ('content' in quick) return quick
+    if (await context.sleepAbortable(waitMs, context.signal)) return errJson({ error: 'cancelled', tool })
+    const later = await ocrWindow(tool, { target_window_id: window.windowId, region }, context, false)
+    if ('content' in later) return later
+    const lines = addedLines(quick.lines, later.lines).map(line => line.text)
+    tips.push({ point: [x, y], text: lines.join(' ').trim(), lines })
+  }
+  return okJson({ tooltips: tips, window: windowSummary(window), untrusted: SCREEN_TEXT_UNTRUSTED })
 }
 
 async function waitForStable(args: Record<string, unknown>, context: AgentDesktopContext): Promise<ToolResult> {
@@ -424,13 +639,40 @@ export async function handleAgentDesktopTool(
       }
     }
     if (!context.input) return errJson({ error: 'input_unavailable', tool })
+    // 8.0: `appeared` reads only what showed up since the step before (a menu that just opened), after it settled, so
+    // the same word elsewhere in the window (a viewport's own label) is not clicked instead.
+    let appeared: { changed: boolean; boxes: number[][] } | undefined
+    if (args.appeared === true) {
+      let window: WindowRecord
+      try { window = targetWindow(args, context) } catch (error) { return errJson((error as { data?: Record<string, unknown> }).data ?? { error: 'window_not_found' }) }
+      appeared = await context.appearedIn?.(window.windowId)
+      if (!appeared) {
+        return errJson({
+          error: 'no_baseline', tool, text: args.text,
+          message: 'appeared needs the window as it was before the action that opened the menu: make this a run_steps step right after that action.',
+        })
+      }
+    }
     const result = await ocrWindow(tool, args, context)
     if ('content' in result) return result
-    const matches = findText(result.lines, args.text, mode, screenOrigin(result.window))
+    const lines = appeared
+      ? result.lines.filter(line => {
+          const cx = line.box.x + line.box.w / 2, cy = line.box.y + line.box.h / 2
+          return appeared.boxes.some(box => cx >= box[0] - 8 && cx <= box[0] + box[2] + 8 && cy >= box[1] - 8 && cy <= box[1] + box[3] + 8)
+        })
+      : result.lines
+    let matches = findText(lines, args.text, mode, screenOrigin(result.window))
     const nth = typeof args.nth === 'number' && args.nth >= 1 ? Math.floor(args.nth) : 1
+    let tiled = false
+    if (matches.length < nth && !appeared && !regionArg(args)) {
+      const more = await ocrTiles(args, context, result.window)
+      const again = more ? findText(more, args.text, mode, screenOrigin(result.window)) : []
+      if (again.length >= nth) { matches = again; tiled = true }
+    }
     if (matches.length < nth) {
       return errJson({
         error: 'text_not_found', text: args.text, match: mode, nth, matches: matches.length,
+        ...(appeared ? { appeared: { changed: appeared.changed, boxes: appeared.boxes, lines: lines.length } } : {}),
         window: windowSummary(result.window),
         // 8.0: the near misses first; the first 40 lines alone hid "• Object Mode" from a search for "Object Mode".
         similar: similarLines(result.lines, args.text),
@@ -439,7 +681,8 @@ export async function handleAgentDesktopTool(
         untrusted: SCREEN_TEXT_UNTRUSTED,
       })
     }
-    const chosen = matches[nth - 1]
+    // 8.0: with no nth, a line that is exactly the text wins over a longer one that contains it.
+    const chosen = typeof args.nth !== 'number' && mode === 'contains' ? matches[preferWhole(matches, args.text)] : matches[nth - 1]
     const button = args.button === 'right' ? 'right' : 'left'
     const count = typeof args.click_count === 'number' ? Math.min(3, Math.max(1, Math.floor(args.click_count))) : 1
     // Click the window the text was read from, whatever chose it.
@@ -452,12 +695,15 @@ export async function handleAgentDesktopTool(
         screen: chosen.point, box: chosen.line.box,
       },
       matches: matches.length,
+      ...(tiled ? { read: 'tiles' } : {}),
       window: windowSummary(result.window),
       result: message && message.type === 'text' ? message.text : 'Clicked',
       untrusted: SCREEN_TEXT_UNTRUSTED,
     })
   }
 
+  if (tool === 'click_menu') return clickMenu(args, context)
+  if (tool === 'read_tooltips') return readTooltips(args, context)
   if (tool === 'wait_for_text') return waitForText(args, context)
   if (tool === 'wait_for_stable') return waitForStable(args, context)
 

@@ -6,6 +6,7 @@ import { enforceFsRoots, openWithinRoots } from './fs-jail.js'
 import type { SpawnBounded } from './spawn.js'
 import { guardedFetch, type Lookup } from './url-guard.js'
 import { errJson, ok, platformUnsupported, type ToolResult } from '../result.js'
+import { findIndexed, makeShortcut, restoreItem, trashItem, type DesktopFilesContext } from './desktop-files.js'
 
 export interface AdminHandlerContext {
   platform?: NodeJS.Platform
@@ -53,7 +54,7 @@ function powershellEncodedArgs(script: string): string[] {
  * 7.7.0: a Windows tool's script, wrapped so a failure reaches stderr as one plain line. Unwrapped, `-EncodedCommand`
  * with redirected streams serializes errors as `#< CLIXML` with ANSI colour codes, which was what the caller saw.
  */
-function windowsPowerShellArgs(script: string): string[] {
+export function windowsPowerShellArgs(script: string): string[] {
   return powershellEncodedArgs(
     `$ErrorActionPreference = 'Stop'\ntry {\n${script}\n} catch {\n  [Console]::Error.WriteLine($_.Exception.Message)\n  exit 1\n}`,
   )
@@ -145,6 +146,31 @@ export async function handleAdminTool(
   if (tool === 'filesystem') {
     const mode = requiredString(args, 'mode')
     const home = context.homeDirectory ?? os.homedir()
+    // 8.0 (docs/specs/v8/desktop-controls.md): the desktop modes. empty_trash is the session's (the person confirms it).
+    if (mode === 'empty_trash') {
+      return errJson({ error: 'confirmation_unavailable', tool, mode, message: 'Emptying the trash cannot be undone, so the person confirms it on the status card; this route has no card.' })
+    }
+    if (mode === 'shortcut' || mode === 'trash' || mode === 'restore' || mode === 'find') {
+      const files: DesktopFilesContext = {
+        platform, spawn: context.spawnBounded, home,
+        ...(context.signal ? { signal: context.signal } : {}),
+        ...(context.clientRoots !== undefined ? { clientRoots: context.clientRoots } : {}),
+        ...(isWindows ? { powershell: context.getPowerShellExe() } : {}),
+      }
+      const given = typeof args.path === 'string' && args.path.trim() ? args.path.trim() : undefined
+      const absolute = (value: string) => path.isAbsolute(value) ? value : path.join(home, 'Desktop', value)
+      if (mode === 'find') {
+        const limit = typeof args.limit === 'number' ? args.limit : undefined
+        return findIndexed({ pattern: typeof args.pattern === 'string' ? args.pattern : '', ...(given ? { scope: absolute(given) } : {}), ...(limit !== undefined ? { limit } : {}) }, files)
+      }
+      if (!given) return errJson({ error: 'invalid_arguments', tool, mode, message: `${mode}: path is required.` })
+      if (mode === 'shortcut') {
+        return makeShortcut({ target: given, ...(typeof args.destination === 'string' ? { destination: args.destination } : {}), overwrite: args.overwrite === true }, files)
+      }
+      const decision = enforceFsRoots(absolute(given), context.clientRoots)
+      if (decision.violation) return errJson(decision.violation)
+      return mode === 'trash' ? trashItem(decision.path, files) : restoreItem(decision.path, args.overwrite === true, files)
+    }
     let filePath = requiredString(args, 'path')
     if (!path.isAbsolute(filePath)) filePath = path.join(home, 'Desktop', filePath)
     let destination = typeof args.destination === 'string' ? args.destination : undefined

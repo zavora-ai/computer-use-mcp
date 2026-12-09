@@ -93,6 +93,26 @@ tapers both ends. Grease Pencil stroke width and sculpt strength follow it: the 
 at 0.15 and 2.437 at 1.0. The stroke ends at full pressure on purpose, because Blender keeps the last pressure it saw
 until a pen leaves the tablet, and a synthetic pen cannot leave. A plain mouse drag afterwards behaves as before.
 
+## Sculpt brushes for measured work
+
+Set the brush's size in scene units before sizing strokes from a measurement: Brush Settings (the sidebar's Tool tab,
+N, or the header's brush settings) › **Size Unit** › **Scene**. The Size field then reads in metres, as a diameter, and
+a stroke does the same to the mesh at any zoom. In View units the size is in screen pixels: at twice the zoom one Draw
+stroke rose half as high and half as wide, so a gain measured before a zoom is wrong after it.
+
+- **One Draw pass is a formula.** Its centre line rises by about the brush radius (in the mesh's units) × strength² ×
+  pen pressure. Halving the strength gives a quarter of the height, and a repeated stroke gives the same result
+  exactly. Make one test stroke to confirm, not a series to fit.
+- **Lay passes no more than half a brush radius apart.** One radius apart leaves grooves (4% of the raise). Half a
+  radius apart leaves the surface smooth (0.3%), for long strokes and short dabs alike. Long strokes need about a
+  tenth of the presses.
+- **With `stroke_loop`, give the brush's `footprint`.** That is a long stroke's width at half its height, about 0.86 of
+  the radius for Draw. The loop then covers a depth error in rows half a footprint apart. Add `pen: true`: Draw's
+  height is in proportion to pen pressure from 0.1 to 1, so each row can carry the share of a pass each place needs,
+  and the surface comes out closer and smoother than with whole passes.
+
+Measured on Blender 5.3 (`docs/reviews/2026-11-26-brush-tests.md`).
+
 ## The file browser
 
 Blender's file browser is its own window titled "Blender File View". Target it by `window_id`:
@@ -219,12 +239,23 @@ route. **Not tried**: no run yet, with the reason.
 | Symptom | Cause | Fix |
 |---|---|---|
 | A search field shows one letter | Text pasted as a chunk to Blender | Leave `type` without a mode; it sends key events to Blender |
-| A shortcut acts as if no modifier was held | A server before 7.8.1 sent modifiers as flags only | Update; modifiers now go down as keys |
+| A shortcut acts as if no modifier was held | A server before 8.0 sent modifiers as flags only | Update; modifiers now go down as keys |
 | A drag on a strip or node does nothing | It started within 0.35 s of a click on the same spot | Wait half a second between them |
-| OCR finds the wrong things in a dialog | A server before 7.8.1 captured Blender's main window for its secondary windows | Update; the capture now checks it got the right window |
+| OCR finds the wrong things in a dialog | A server before 8.0 captured Blender's main window for its secondary windows | Update; the capture now checks it got the right window |
 | Strokes draw at zero width after a pen stroke | A pen stroke that ended at zero pressure | `mouse_drag {pressure}` ends at 1.0 by itself |
 | The sequencer shows no strips | In 5.x the sequencer shows the workspace's own sequencer scene | Pick the scene in the sequencer header, or use the Video Editing workspace |
 | A popup closes before you can read it | The pointer left it | Read it with OCR while the pointer stays put |
+| R then a typed voxel size does nothing | The voxel-size control (R in Sculpt Mode) takes the mouse only, unlike F | Type it in the header's Remesh menu (Voxel Size field), close the menu, then Ctrl+R. When the tool header is too long to show Remesh (it ends at Cursor), use Properties ▸ Object Data ▸ Remesh ▸ Voxel Size |
+| A Grab stroke in side view leaves the profile as it was | A press just inside the outline hits the side of the head, not the centre line | Push depth from a three-quarter view (numpad1, then numpad4 or numpad6 twice) and drag toward the back or front. From Right Orthographic, numpad4 twice turns 30° toward the face; press on the centre line and drag toward the front. At strength 0.4 the profile moved about a third of the drag: pull, read the profile, pull again |
+| A Grab pulls out a thin spike | At a coarse voxel size (0.07) a radius under three voxels catches one or two vertices | Use a radius of at least 0.15 m (about 30 px at 200 px/m) for a nose or lips before the finer remesh |
+| The side drawing's nose and mouth sit higher than the front drawing's | The side reference was scaled or moved up to fit the skull | When the sheet draws both views on the same rows, keep both reference empties at the same scale and height and move the side one in depth only |
+| Draw barely dents a domed part (an ear) | At the default strength 0.5 a small brush moves a few millimetres | Shift+F, type the strength (1.0), Return, as F sets the radius; measure, then smooth |
+| A stroke sized before a zoom does too much or too little after it | Size Unit is View: the brush is pixels, so on the mesh it shrinks as you zoom in | Brush Settings › Size Unit › Scene, then set the size in metres |
+| Strokes side by side leave grooves | Passes about a brush radius apart | Half a radius apart, at a lower strength (each halving of the spacing doubles the raise) |
+| A typed Shift+A or X menu click lands on the wrong item | The viewport's text overlay names the active object ("Plane", "Mesh"), and OCR matches it first | Keep the menu region below the overlay (window y > 160) and wait for an item only the menu has ("UV Sphere") |
+| A strip mesh (lashes, brows) by hand | Clicking vertices from pixels is imprecise | Shift+A Plane, Tab, A, M > At Center, then G and E with typed X Tab Y Tab Z values along the curve, A, E for the width; rebuild inside the same object (Tab, A, X > Vertices, Shift+A Plane) to keep its modifiers |
+| Add Modifier's groups are not where they were | The menu opens up or down with the panel's length | Read the menu with OCR after it opens and click the group's own row |
+| A pie or menu item is not found by exact text | OCR reads its icon as a glyph or letter ("• Object Mode", "V Mesh", "1 Object Mode") | Use a whole-word regex such as `(^\|[^A-Za-z])Mesh$` with a region; `similar` in the reply shows how it was read |
 | A click lands about 30 points too high | `read_window_text` boxes and screenshot pixels are window coordinates | Add `screen_origin` to the box before clicking |
 | The first click after another app was in front does nothing | It only brought Blender to the front | Click again, or `activate_app` first |
 | A click after a pie menu does nothing | The pie was still open and took the click | `key "escape"` before the next click |

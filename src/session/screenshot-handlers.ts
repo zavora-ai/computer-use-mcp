@@ -178,7 +178,7 @@ export class ScreenshotHandler {
   }
 
   /**
-   * 7.8.1: where the pointer is, in every screenshot and zoom: screen points and, when it is inside, image pixels.
+   * 8.0: where the pointer is, in every screenshot and zoom: screen points and, when it is inside, image pixels.
    * Captures leave the pointer out (an agent's own cursor would clutter every frame); `include_pointer` draws it: the
    * real cursor on the ScreenCaptureKit paths, a marker where the capture path cannot draw one.
    */

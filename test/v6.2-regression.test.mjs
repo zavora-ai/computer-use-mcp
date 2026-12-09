@@ -129,7 +129,7 @@ test('all six computer:// resources are listed and readable', async () => {
     const pj = JSON.parse(profileTools.contents[0].text)
     assert.equal(pj.profile, 'full')
     // v7.6 R7: tools that do not exist on this platform are not registered
-    assert.equal(pj.count, Object.values(TOOL_CATALOG).filter(meta => !meta.platforms || meta.platforms.includes(process.platform)).length)
+    assert.equal(pj.count, Object.values(TOOL_CATALOG).filter(meta => !meta.group && (!meta.platforms || meta.platforms.includes(process.platform))).length)
   } finally {
     await client.close()
   }

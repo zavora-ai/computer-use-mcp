@@ -26,6 +26,11 @@ export interface FocusController {
   forgetHidden(bundleId: string): void
   /** 7.6.1: unhide everything prepare_display hid and nothing restored; called when the session closes. */
   restoreHidden(): string[]
+  /**
+   * 8.0: the keyboard may be somewhere the frontmost app does not say (the status card took it for a question with a
+   * field). The next `ensure` with a target activates it even when it is already frontmost.
+   */
+  refocusNext(): void
 }
 
 function defaultStrategy(tool: string): FocusStrategy {
@@ -48,6 +53,7 @@ export function createFocusController(options: {
   const env = options.env ?? process.env
   let dispatchHiddenBundleIds: string[] | undefined
   const hiddenByPrepare = new Set<string>()
+  let refocusPending = false
 
   const keepVisibleBundles = (): string[] => {
     if (env.COMPUTER_USE_PREPARE_KEEP_VISIBLE) {
@@ -114,14 +120,17 @@ export function createFocusController(options: {
       }
 
       const frontmostBefore = native.getFrontmostApp()?.bundleId ?? null
+      const refocus = refocusPending
+      refocusPending = false
       if (frontmostBefore === target.bundleId) {
         if (strategy === 'strict' && target.windowId != null
           && !native.getWindow(target.windowId)?.isOnScreen) {
+          refocusPending = refocus // still owed to the next call that reaches the target
           throw new FocusError(failure(
             target.bundleId, target.windowId, frontmostBefore, frontmostBefore, false,
           ))
         }
-        return { hiddenBundleIds }
+        if (!refocus) return { hiddenBundleIds }
       }
 
       const runningApp = native.listRunningApps().find(app => app.bundleId === target.bundleId)
@@ -147,6 +156,7 @@ export function createFocusController(options: {
     hiddenBundleIds() {
       return dispatchHiddenBundleIds ? [...dispatchHiddenBundleIds] : undefined
     },
+    refocusNext() { refocusPending = true },
     stillHidden() { return [...hiddenByPrepare] },
     forgetHidden(bundleId) { hiddenByPrepare.delete(bundleId) },
     restoreHidden() {

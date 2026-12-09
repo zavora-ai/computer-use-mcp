@@ -13,7 +13,7 @@ Prefer:
 | Registry | `registry` (PowerShell-style `HKCU:\…` paths; Windows only) |
 | Processes | `process_kill` (list or kill by name/PID) |
 | Complex automation | `run_script` language `powershell` |
-| Notify user | `notification` (Windows only) |
+| Notify user | `notification` (sends on every OS since 8.0; reading others' notifications is macOS only) |
 
 Relative filesystem paths resolve from Desktop. Absolute paths are unrestricted by default — treat delete/write carefully (`COMPUTER_USE_FS_ROOTS` confines `filesystem`).
 

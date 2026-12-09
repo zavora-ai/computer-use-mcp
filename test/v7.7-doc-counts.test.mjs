@@ -16,14 +16,13 @@ test('AGENTS.md states the tool counts by profile for every platform', () => {
   const expected = `Tool counts by profile on macOS: core ${core}, desktop ${desktop}, scripting ${scripting}, windows-admin ${admin}, ax ${ax}, full ${full}`
     + ` (Windows ${counts('win32').join('/')}, Linux ${counts('linux').join('/')})`
   assert.ok(agents.includes(expected), `AGENTS.md should say: ${expected}`)
-  assert.ok(agents.includes(`the default \`desktop\` profile lists ${desktop} tools on macOS and ${count('win32', 'desktop')} on Windows and Linux, and \`full\` lists ${full}, ${count('win32', 'full')} and ${count('linux', 'full')}`))
+  // 8.0: Windows lists the OCR tools too (Windows.Media.Ocr), so Windows and Linux are stated apart
+  assert.ok(agents.includes(`the default \`desktop\` profile lists ${desktop} tools on macOS, ${count('win32', 'desktop')} on Windows and ${count('linux', 'desktop')} on Linux, and \`full\` lists ${full}, ${count('win32', 'full')} and ${count('linux', 'full')}`))
   assert.ok(agents.includes(`On macOS the default \`desktop\` profile lists ${desktop} tools`))
   assert.ok(agents.includes(`\`COMPUTER_USE_PROFILE=full\` lists ${full} tools`))
   assert.ok(agents.includes(`on macOS ${desktop} tools against ${full} for \`full\``))
-  assert.equal(count('win32', 'desktop'), count('linux', 'desktop'), 'the docs say Windows and Linux list the same desktop count')
   // 8.0: the read-only guide profile sits outside the nesting
-  assert.equal(count('win32', 'guide'), count('linux', 'guide'))
-  assert.ok(agents.includes(`the read-only \`guide\` profile lists ${count('darwin', 'guide')} on macOS and ${count('win32', 'guide')} on Windows and Linux`))
+  assert.ok(agents.includes(`the read-only \`guide\` profile lists ${count('darwin', 'guide')} on macOS, ${count('win32', 'guide')} on Windows and ${count('linux', 'guide')} on Linux`))
   assert.ok(agents.includes(`(${count('darwin', 'guide')} tools on macOS)`), 'the guide section states its count')
 })
 
@@ -32,5 +31,5 @@ test('the README and the computer-use skill state the same counts', () => {
   assert.ok(readme.includes(`exposes ${count('darwin', 'desktop')} tools on macOS`))
   assert.ok(readme.includes(`for every tool (${count('darwin', 'full')} on macOS)`))
   const skill = read('skills/computer-use/SKILL.md')
-  assert.ok(skill.includes(`(${count('darwin', 'desktop')} tools on macOS, ${count('win32', 'desktop')} on Windows and Linux)`))
+  assert.ok(skill.includes(`(${count('darwin', 'desktop')} tools on macOS, ${count('win32', 'desktop')} on Windows, ${count('linux', 'desktop')} on Linux)`))
 })

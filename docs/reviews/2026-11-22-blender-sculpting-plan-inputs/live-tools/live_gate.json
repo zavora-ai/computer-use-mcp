@@ -1,0 +1,80 @@
+{
+ "try 3 (clean blockout with features)": {
+  "roughness": 11.3,
+  "turn_mean": 7.8,
+  "turn_p95": 23.1,
+  "turn_max": 106.9,
+  "folds": 28,
+  "cells": 945
+ },
+ "reference": {
+  "saved_as": "try3",
+  "grey": [
+   108,
+   255
+  ],
+  "px_per_m": 291.1
+ },
+ "blockout before features": {
+  "roughness": 2.3,
+  "turn_mean": 3.9,
+  "turn_p95": 7.7,
+  "turn_max": 13.2,
+  "folds": 0,
+  "cells": 945
+ },
+ "try 2 (centre dabs)": {
+  "roughness": 9.8,
+  "turn_mean": 8.3,
+  "turn_p95": 30.5,
+  "turn_max": 67.2,
+  "folds": 31,
+  "cells": 945
+ },
+ "try 1 (small brushes at the outline)": {
+  "roughness": 5,
+  "turn_mean": 5.6,
+  "turn_p95": 14.4,
+  "turn_max": 44.5,
+  "folds": 0,
+  "cells": 945
+ },
+ "framing": {
+  "reference_px_per_m": 291.1,
+  "this_px_per_m": 291
+ },
+ "try 1 against try 3, by region (grey levels; + try 1 is nearer the viewer)": {
+  "forehead": {
+   "mean": -0.8026,
+   "max": 3.1
+  },
+  "eyes": {
+   "mean": -0.9029,
+   "max": 3
+  },
+  "nose": {
+   "mean": -1.0127,
+   "max": 8.7
+  },
+  "lips": {
+   "mean": -0.278,
+   "max": 6.1
+  },
+  "cheeks": {
+   "mean": -0.6613,
+   "max": 8.7
+  },
+  "chin": {
+   "mean": -2.5667,
+   "max": 3.4
+  }
+ },
+ "after the zoomed pass (lips as bars)": {
+  "roughness": 12.8,
+  "turn_mean": 10.5,
+  "turn_p95": 34.3,
+  "turn_max": 112.6,
+  "folds": 58,
+  "cells": 945
+ }
+}

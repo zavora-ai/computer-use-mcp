@@ -1,8 +1,11 @@
 # v8 roadmap
 
-Status: **proposed 2026-10-25.** James picked these nine features from the review
-[`docs/reviews/2026-10-25-computer-use-gaps.md`](../../reviews/2026-10-25-computer-use-gaps.md). Nothing is built yet.
-The tasks are in [`tasks.md`](tasks.md). This roadmap replaces the 2026-10-09 app-bridges draft (Unreal and Blender
+Status: **all of it built in 8.0 (2026-12-06).** The agent display (B3) is Linux only; macOS and Windows refuse it by name. James picked these nine features from
+the review [`docs/reviews/2026-10-25-computer-use-gaps.md`](../../reviews/2026-10-25-computer-use-gaps.md) on
+2026-10-25. The order changed on 2026-11-22 ([v8 release plan](../../reviews/2026-11-22-v8-release-plan.md)), and on
+2026-12-06 everything planned for 8.1 and 8.2 moved into 8.0 ("no 8.1, everything under 8"). The release table below
+keeps the earlier plan for the record. Several features are written for Windows and Linux and not yet run there; the
+release runs cover them. What is built, how it was checked and where is in [`tasks.md`](tasks.md). This roadmap replaces the 2026-10-09 app-bridges draft (Unreal and Blender
 bridges, dialogs, a supervision panel), which was approved in principle but never started. It was removed on
 2026-10-25 and is in git history at `2b3a7ce` (`docs/specs/v8-app-bridges/`). The section
 [Ideas after 8.2](#ideas-after-82-watching-listening-and-working-beside-the-person) was added on 2026-11-22; it is
@@ -139,7 +142,9 @@ above, and the result names that route.
 - The agent has no way to ask anyone to step in.
 
 **v8.**
-- **H1 hand-off to a person: `hand_off {to: "person", reason, done_when?, timeout_ms?}`.**
+- **H1 hand-off to a person** (built in 8.0 as `hand_off {message, wait_ms, done_when, text, target_app, action}`, with
+  `sign_in_required` on sign-in screens and `handed_off` while it lasts; the design below was the proposal):
+  `hand_off {to: "person", reason, done_when?, timeout_ms?}`.
   - The card shows "Your turn: {reason}" with a Done button. `agent_pointer` can mark the field (`native/src/overlay.rs`).
   - `done_when` is `person` (Done pressed), `window_gone` or `text_gone`. The last two reuse the `wait_for_window` and
     `wait_for_text` machinery, so the hand-off ends by itself when the login window closes.
@@ -431,9 +436,9 @@ updated with each release.
 
 | Release | Contents | Depends on | Why this order |
 |---|---|---|---|
-| **8.0** | X (doctor), A (observe, refs, untrusted labels; A4 Windows OCR may slip to 8.1), C (confirm), H1 (hand-off to a person) | 7.7.0 tagged, live share merged | Mostly TypeScript and the card. The strongest user evidence. The doctor diagnoses everything that follows. Refs are what D, B and P target. |
-| **8.1** | D (drag and drop), T (multi-touch), B (background mode), H2 (hand-off to an agent) | The D, T and B spikes; A2 refs | Native work per OS, behind spikes; needs the Windows VM and a touch device. |
-| **8.2** | P (task trees), R (recording) | A2, C, H; v7.8 L1 (the stream re-run) for R | P builds on refs, confirmations and hand-off. R needs a persistent stream. |
+| **8.0** (as built) | Record and replay (P2, P3 without trees), guide mode, H1 (hand-off to a person), questions on the card, A5 (untrusted labels), the input work, the MCP SDK 2.4 upgrade; opt-in brush tools and a read-only Blender bridge | 7.8.0 published | The 2026-11-22 plan: what following a Blender tutorial showed matters most came first. Proposed for 8.0 here and moved to 8.1: X (the full doctor), A1-A4 (observe, refs, Windows OCR), C (confirm). |
+| ~~8.1~~ (moved into 8.0) | B (background mode) first, then X, A1-A4, C, D (drag and drop), T (multi-touch), H2 (hand-off to an agent) | The D, T and B spikes; A2 refs | Built in 8.0 on 2026-12-06 without the spikes; B3 on Linux only (macOS and Windows refuse it by name); T and the Windows and Linux halves wait for the release runs. |
+| ~~8.2~~ (moved into 8.0) | P (task trees), R (recording) | A2, C, H; v7.8 L1 (the stream re-run) for R | Built in 8.0; R records through its own ScreenCaptureKit helper rather than a shared stream. |
 
 The 7.8 follow-ups (L1 the stream, L2 voice, L3 host reach, L4 Windows change regions) stay in
 [`../v7.8/tasks.md`](../v7.8/tasks.md); R depends on L1.
@@ -710,7 +715,7 @@ runs with every `expect` checked, and nothing runs without the accept key.
 see-through layer over the real window: "this is your deck after the reformat". If the person accepts, it does it for
 real.
 
-**Today.** Nothing rehearses. B3 (the agent display) is planned for 8.1. `run_steps` with `expect` can run the same
+**Today.** Nothing rehearses. B3 (the agent display) exists on Linux only (8.0). `run_steps` with `expect` can run the same
 steps twice and check both.
 
 **Needs.** B3; a copy of the document (an APFS clone on macOS, a plain copy elsewhere) opened on the agent display; the
@@ -829,18 +834,18 @@ project lacks) and are guesses until each first test has run.
 | M7 where the agent looks | Overlay outlines | After 8.0 | S |
 | M4 undo | C, the step journal | With C | M |
 | W6 learn by watching the person | `export_steps`, an accessibility hit test (shared with C2) | After 8.0 | M |
-| W0 see and hear one app | v7.8 L1 and L2 | With R (8.2) | L |
+| W0 see and hear one app | v7.8 L1 and L2 | With R | L |
 | W2 reflexes | W0 | After W0 | M |
 | W3 watch together | W0, v7.8 L2, overlay shapes | After W0 | M |
 | W5 any camera | W0 | After W0 | M |
 | W7 many streams | W2 | After W2 | M |
-| W4 share meaning | Live share, H2, B3 | After 8.1 | M |
-| M6 drop anything onto anything | A2, C, D1 | After 8.1 | M |
-| M1 two cursors | B2, A2 | After 8.1 | L |
-| M3 result before it happens | B3 | After 8.1 | L |
+| W4 share meaning | Live share, H2, B3 | After 8.0 | M |
+| M6 drop anything onto anything | A2, C, D1 | After 8.0 | M |
+| M1 two cursors | B2, A2 | After 8.0 | L |
+| M3 result before it happens | B3 | After 8.0 | L |
 | M5 a new face for any app | A2 | After A2 | L |
-| M2 accept the next click | W6, P | After 8.2 | L |
-| M8 apps as MCP servers | P, W6 | After 8.2 | L |
+| M2 accept the next click | W6, P | After 8.0 | L |
+| M8 apps as MCP servers | P, W6 | After 8.0 | L |
 
 The two cheapest that show the most are W1, which is a skill with no server change, and M7, which needs only outlines
 in the overlay. M4's undoable and one-way labels could ship with C.
@@ -854,8 +859,9 @@ These are carried over from the gaps review:
 - **Scheduling.** That is the host's job.
 - **Always-on screen memory.** Its own users turn it off. W0's short memory lasts only as long as a watch the person
   started.
-- **The Unreal and Blender bridges.** Removed with the old draft; recoverable from `2b3a7ce` if game-engine work
-  returns.
+- **The Unreal and Blender action bridges.** Removed with the old draft; recoverable from `2b3a7ce` if game-engine
+  work returns. 8.0 has a different, narrower thing: a read-only Blender bridge (opt-in, experimental) that locates and
+  measures, while every stroke stays a mouse or pen stroke.
 
 ## Open questions for James
 

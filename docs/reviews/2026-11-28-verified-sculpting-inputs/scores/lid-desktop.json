@@ -1,0 +1,41 @@
+{
+  "subject": "eyelid",
+  "before": {
+    "intended_p50_mm": 0.0,
+    "intended_p95_mm": 0.7161521352827549,
+    "intended_rms_mm": 0.26484799408162646,
+    "normal_p95_degrees": 5.754124476819223,
+    "protected_max_mm": 0.0,
+    "oblique_iou": 0.9726172787094035,
+    "canthus_max_mm": 0.0,
+    "margin_gap_error_max_mm": 0.2811551676131785,
+    "margin_segment_error_max_mm": 0.01181582396160265
+  },
+  "after": {
+    "intended_p50_mm": 0.0,
+    "intended_p95_mm": 0.5162633024156094,
+    "intended_rms_mm": 0.20902859483757716,
+    "normal_p95_degrees": 5.269207607943892,
+    "protected_max_mm": 0.0,
+    "oblique_iou": 0.9792690745885873,
+    "canthus_max_mm": 0.0,
+    "margin_gap_error_max_mm": 0.18079765141010284,
+    "margin_segment_error_max_mm": 0.01181582396160265
+  },
+  "gates": {
+    "intended_improved": true,
+    "protected_preserved": true,
+    "oblique_preserved": true,
+    "p95_preserved_or_improved": true,
+    "normals_preserved_or_improved": true,
+    "margin_continuity_preserved": true,
+    "feature_preserved_or_improved": true
+  },
+  "passed": true,
+  "units": "mm and degrees",
+  "registration": "fixed world transform and vertex correspondence",
+  "oblique_resolution": [
+    96,
+    96
+  ]
+}

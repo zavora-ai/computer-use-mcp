@@ -51,6 +51,33 @@ export interface HelperDiff {
   dirty?: { x: number; y: number; width: number; height: number }
   /** The first capture of this source in the helper: there was nothing to compare with. */
   first?: boolean
+  /** 8.0: the separate places that changed (up to six, largest first), each with its share of the image. */
+  boxes?: Array<{ x: number; y: number; width: number; height: number; area: number }>
+  /** 8.0: mean grey change over the changed pixels, 0 to 1. */
+  strength?: number
+}
+
+/** 8.0: `measure`: a capture (or an image file) read into numbers. Pixels of the measured image, after `region`. */
+export interface HelperMeasure {
+  mode: 'outline' | 'grid' | 'compare'
+  width: number
+  height: number
+  /** Image pixels per window (or display) point; 1 for an image file. */
+  scale: number
+  frame?: HelperFrame
+  /** Where a `region` was cut, in pixels of the full capture. */
+  offset?: [number, number]
+  shape?: { area: number; bbox: [number, number, number, number]; centroid: [number, number]; circle?: { cx: number; cy: number; r: number; residual: number } } | null
+  origin?: [number, number]
+  rays?: number[]
+  target_rays?: number[]
+  rows?: number[][]
+  target?: { area: number; missing: number; extra: number; overlap: number }
+  grid?: { x0: number; y0: number; step: number; cols: number; rows: number }
+  values?: number[][]
+  /** 8.0 (R1): colour on the grid, [r, g, b] per point, 0 to 255 (-1 off the image). */
+  colours?: number[][][]
+  measureMs: number
 }
 
 export type HelperRegion = { x: number; y: number; width: number; height: number }
@@ -96,7 +123,11 @@ export interface MacosHelper {
     diff?: boolean | string
     /** With `diff`: an unchanged capture is not encoded (`unchanged: true`, empty `data`). */
     skipUnchanged?: boolean
-    /** 7.8.1: draw the pointer into the capture (ScreenCaptureKit's own cursor, `--cursor`). */
+    /** 8.0, with `diff`: compare with the stored capture and keep it, so later looks still compare with the same "before". */
+    diffHold?: boolean
+    /** 8.0, with `diff`: the comparison alone; nothing is encoded (`data` is empty). */
+    diffOnly?: boolean
+    /** 8.0: draw the pointer into the capture (ScreenCaptureKit's own cursor, `--cursor`). */
     cursor?: boolean
   }, signal?: AbortSignal): Promise<HelperCapture & { data: Buffer }>
   ocr(options: {
@@ -107,6 +138,27 @@ export interface MacosHelper {
     languages?: string[]
     fast?: boolean
   }, signal?: AbortSignal): Promise<HelperOcr>
+  /** 8.0: read a window, a display or an image file into numbers (outline, grey grid, or against a target image). */
+  measure(options: {
+    windowId?: number
+    displayId?: number | 'main'
+    imagePath?: string
+    /** Window or display points; image pixels with imagePath. */
+    region?: HelperRegion
+    mode: 'outline' | 'grid' | 'compare'
+    threshold?: number
+    dark?: boolean
+    rays?: number
+    /** Image pixels. */
+    origin?: [number, number]
+    /** Every nth row's edges. */
+    rows?: number
+    /** Image pixels: x0, y0, x1, y1, step. */
+    grid?: [number, number, number, number, number]
+    /** With mode grid: colour, not grey. */
+    rgb?: boolean
+    target?: { path: string; scale: number; tx: number; ty: number }
+  }, signal?: AbortSignal): Promise<HelperMeasure>
   /** Stop the warm helper process, if one is running (7.7.0). */
   close?(): void
 }
@@ -263,6 +315,11 @@ export function createMacosHelper(options: {
   /** A warm helper with no call for this long is stopped (default 30 s). */
   serveIdleMs?: number
   env?: NodeJS.ProcessEnv
+  /**
+   * 8.0 (roadmap 21a): the secret fields to paint black in a capture or an OCR read (screen points): password fields
+   * the accessibility tree marks. Their dots never reach a model, nor the text of a field that shows its secret.
+   */
+  masks?: (target: { windowId?: number; displayId?: number | 'main' }, signal?: AbortSignal) => Promise<HelperRegion[]>
 } = {}): MacosHelper {
   const platform = options.platform ?? process.platform
   const sourcePath = options.sourcePath ?? defaultHelperSourcePath()
@@ -483,11 +540,19 @@ export function createMacosHelper(options: {
     return parsed
   })
 
+  const pushMask = async (args: string[], target: { windowId?: number; displayId?: number | 'main' }, signal?: AbortSignal) => {
+    if (!options.masks) return
+    let rects: HelperRegion[] = []
+    try { rects = await options.masks(target, signal) } catch { rects = [] }
+    const valid = rects.filter(r => [r.x, r.y, r.width, r.height].every(Number.isFinite) && r.width > 0 && r.height > 0).slice(0, 40)
+    if (valid.length) args.push('--mask', valid.map(r => [r.x, r.y, r.width, r.height].map(v => Math.round(v)).join(',')).join(';'))
+  }
+
   return {
     ensure,
     supportsCapture: () => sck,
     close: stopWarm,
-    async capture({ windowId, displayId, overlayPids, width, format = 'jpeg', quality = 80, region, diff, skipUnchanged, cursor }, signal) {
+    async capture({ windowId, displayId, overlayPids, width, format = 'jpeg', quality = 80, region, diff, skipUnchanged, diffHold, diffOnly, cursor }, signal) {
       if (!sck) throw new HelperFailure('sck_unavailable', 'ScreenCaptureKit capture needs macOS 14 or later')
       const out = join(tmpdir(), `cu-mcp-sck-${process.pid}-${randomBytes(6).toString('hex')}.${format === 'png' ? 'png' : 'jpg'}`)
       const args = ['capture']
@@ -503,15 +568,18 @@ export function createMacosHelper(options: {
       if (width) args.push('--width', String(Math.round(width)))
       if (region) args.push('--region', [region.x, region.y, region.width, region.height].join(','))
       if (cursor) args.push('--cursor')
+      await pushMask(args, { ...(windowId !== undefined ? { windowId } : {}), ...(displayId !== undefined ? { displayId } : {}) }, signal)
       if (diff) {
         args.push('--diff')
         if (typeof diff === 'string') args.push('--diff-key', diff)
         if (skipUnchanged) args.push('--skip-unchanged')
+        if (diffHold) args.push('--diff-hold')
+        if (diffOnly) args.push('--diff-only')
       }
       try {
         const result = await call(args, signal) as unknown as HelperCapture
         // An unchanged capture with skipUnchanged was never encoded: there is no file.
-        return { ...result, data: result.unchanged ? Buffer.alloc(0) : readFileSync(out) }
+        return { ...result, data: result.unchanged || (diff && diffOnly) ? Buffer.alloc(0) : readFileSync(out) }
       } finally {
         try { rmSync(out, { force: true }) } catch { /* already gone */ }
       }
@@ -527,7 +595,28 @@ export function createMacosHelper(options: {
       if (region) args.push('--region', [region.x, region.y, region.width, region.height].join(','))
       if (languages?.length) args.push('--languages', languages.join(','))
       if (fast) args.push('--fast')
+      if (windowId !== undefined) await pushMask(args, { windowId }, signal)
       return await call(args, signal) as unknown as HelperOcr
+    },
+    async measure({ windowId, displayId, imagePath, region, mode, threshold, dark, rays, origin, rows, grid, rgb, target }, signal) {
+      if ((windowId !== undefined || displayId !== undefined) && !sck) {
+        throw new HelperFailure('sck_unavailable', 'Measuring a window or a display captures with ScreenCaptureKit, which needs macOS 14 or later')
+      }
+      const args = ['measure', '--mode', mode]
+      if (windowId !== undefined) args.push('--window', String(windowId))
+      else if (displayId !== undefined) args.push('--display', String(displayId))
+      else if (imagePath) args.push('--image', imagePath)
+      else throw new HelperFailure('usage', 'measure needs a window, a display or an image')
+      if (region) args.push('--region', [region.x, region.y, region.width, region.height].join(','))
+      if (threshold !== undefined) args.push('--threshold', String(Math.round(threshold)))
+      if (dark) args.push('--dark')
+      if (rays) args.push('--rays', String(Math.round(rays)))
+      if (origin) args.push('--origin', origin.join(','))
+      if (rows) args.push('--rows', String(Math.round(rows)))
+      if (grid) args.push('--grid', grid.join(','))
+      if (rgb) args.push('--rgb')
+      if (target) args.push('--target', target.path, '--place', [target.scale, target.tx, target.ty].join(','))
+      return await call(args, signal) as unknown as HelperMeasure
     },
   }
 }

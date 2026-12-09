@@ -72,12 +72,18 @@ windows = { version = "0.58", features = [
     "Graphics_DirectX",
     "Graphics_DirectX_Direct3D11",
     "Win32_System_WinRT",
+    # 8.0: the battery, and the keyboard layouts' names (desktop extras)
+    "Win32_System_Power",
+    "Win32_Globalization",
     "Win32_System_WinRT_Direct3D11",
     "Win32_System_WinRT_Graphics_Capture",
     # 7.7.0: locked screen, disconnected session and display-awake (K5)
     "Win32_System_RemoteDesktop",
     "Win32_System_StationsAndDesktops",
     "Win32_System_Power",
+    # 8.0: the synthetic pen's structures (POINTER_TYPE_INFO, POINTER_PEN_INFO); its functions are looked up at run time
+    "Win32_UI_Controls",
+    "Win32_UI_Input_Pointer",
 ] }
 
 [build-dependencies]

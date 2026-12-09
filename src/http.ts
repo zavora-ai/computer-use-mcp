@@ -6,7 +6,7 @@ import {
   localhostOriginValidation,
   toNodeHandler,
 } from '@modelcontextprotocol/node'
-import { createComputerUseHttpHandler } from './server.js'
+import { createComputerUseHttpHandler, MAX_HTTP_BODY_BYTES } from './server.js'
 import { isModuleEntrypoint } from './entrypoint.js'
 
 const host = process.env.COMPUTER_USE_HTTP_HOST ?? '127.0.0.1'
@@ -22,6 +22,7 @@ if (!Number.isInteger(port) || port < 1 || port > 65_535) {
 export function startComputerUseHttpServer() {
   const handler = createComputerUseHttpHandler()
   const handleMcp = toNodeHandler(handler, {
+    maxRequestBodySize: MAX_HTTP_BODY_BYTES,
     onerror: error => console.error('[computer-use-mcp:http]', error.message),
   })
   const validateHost = localhostHostValidation()

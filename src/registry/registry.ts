@@ -1,8 +1,10 @@
 import { issueApproval, useApproval } from '../approval-ledger.js'
 import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import { principalKey } from '../authority.js'
 import {
   CLIENT_CAPABILITIES_META_KEY,
+  CLIENT_INFO_META_KEY,
   PROTOCOL_VERSION_META_KEY,
   inputRequired,
   inputResponse,
@@ -15,6 +17,36 @@ import {
 } from '@modelcontextprotocol/server'
 import { z, type ZodTypeAny } from 'zod'
 import type { ElicitApproval, Session, SessionRequestContext } from '../session.js'
+
+/**
+ * 8.0: the most array elements and object members one tool call's arguments may hold. The largest legitimate input is
+ * `mouse_strokes`: 200 strokes of up to 400 points (three elements each) plus pressure lists, about 257,000.
+ */
+export const MAX_TOOL_INPUT_ELEMENTS = 300_000
+
+/** Count array elements and object members, stopping as soon as the count passes `max` (as the SDK counts). */
+export function toolInputElementCount(value: unknown, max: number): number {
+  let count = 0
+  const stack: unknown[] = [value]
+  while (stack.length > 0) {
+    const node = stack.pop()
+    if (node === null || typeof node !== 'object') continue
+    if (Array.isArray(node)) {
+      for (const child of node) {
+        if (++count > max) return count
+        if (child !== null && typeof child === 'object') stack.push(child)
+      }
+    } else {
+      for (const key in node) {
+        if (!Object.prototype.hasOwnProperty.call(node, key)) continue
+        if (++count > max) return count
+        const child = (node as Record<string, unknown>)[key]
+        if (child !== null && typeof child === 'object') stack.push(child)
+      }
+    }
+  }
+  return count
+}
 import {
   TOOL_CATALOG,
   getToolMeta,
@@ -63,6 +95,8 @@ export interface ToolRegistryOptions {
   activeProfile?: ProfileName
   /** v7.6 R7: the platform whose tools are registered (default: this process's). A tool not for it is neither listed nor callable. */
   platform?: NodeJS.Platform
+  /** 8.0: the opt-in tool groups that are on (`strokes`). */
+  groups?: readonly string[]
   /** v7.6 R7: advertise `approval_token` in every mutating tool's schema as before 7.6 (default false: the token is accepted in `_meta` and as an undeclared argument). */
   advertiseApprovalToken?: boolean
   /** v7.6 R7: send all seven `computer-use/*` fields in each tool's `_meta` (default false: focusRequired and mutates only). */
@@ -143,6 +177,20 @@ export function nearestArgumentName(unknown: string, declared: Iterable<string>)
     if (distance <= Math.max(2, Math.floor(name.length / 3)) && (!best || distance < best.distance)) best = { name, distance }
   }
   return best?.name
+}
+
+/** 8.0: who is calling, for the audit log: the client from the request (2026-07-28) or from initialize (2025). */
+function requestIdentity(ctx: ServerContext, server: McpServer): Pick<SessionRequestContext, 'client' | 'principal'> {
+  const envelope = ctx.mcpReq.envelope as Record<string, unknown> | undefined
+  const modern = envelope?.[CLIENT_INFO_META_KEY] as { name?: unknown; version?: unknown } | undefined
+  const info = modern ?? server.server.getClientVersion()
+  const principal = principalKey((ctx as { http?: { authInfo?: Parameters<typeof principalKey>[0] } }).http?.authInfo)
+  return {
+    ...(typeof info?.name === 'string' && info.name
+      ? { client: { name: info.name.slice(0, 100), ...(typeof info.version === 'string' && info.version ? { version: info.version.slice(0, 50) } : {}) } }
+      : {}),
+    ...(principal ? { principal } : {}),
+  }
 }
 
 function modernClientCapabilities(ctx: ServerContext): Record<string, unknown> | undefined {
@@ -366,7 +414,7 @@ export class ToolRegistry {
       const meta = definition.meta
       // v7.6 R7: a tool that doesn't exist on this platform is not registered at all (it used to be listed and fail
       // with platform_unsupported at call time).
-      if (!toolAvailableOn(meta, platform)) continue
+      if (!toolAvailableOn(meta, platform, this.#options.groups ?? [])) continue
       if (!this.#withinMaximum(definition)) continue
 
       this.#registeredMeta.set(definition.name, meta)
@@ -409,6 +457,20 @@ export class ToolRegistry {
           _meta: wireMeta,
         },
         async (args: Record<string, unknown>, extra) => {
+          // 8.0 (GHSA-46jr-4wx8-v453): one request inside the HTTP body limit could carry millions of tiny elements and
+          // exhaust memory in validation. The SDK's `maxToolInputElements` runs in its own tools/call handler, which
+          // this server replaces (src/mcp-tasks.ts), so the bound is applied here, before anything walks the input.
+          if (toolInputElementCount(args, MAX_TOOL_INPUT_ELEMENTS) > MAX_TOOL_INPUT_ELEMENTS) {
+            return {
+              content: [{ type: 'text', text: JSON.stringify({
+                error: 'invalid_arguments',
+                tool: definition.name,
+                issues: [{ path: '(root)', message: `arguments contain more than ${MAX_TOOL_INPUT_ELEMENTS} array elements and object members` }],
+                remediation: ['Split the work into smaller calls.'],
+              }) }],
+              isError: true,
+            }
+          }
           // 7.6.1: an argument the schema does not declare is refused by name, with the nearest declared name. The
           // parse below stays passthrough so the accepted undeclared keys (approval_token, an alias's targeting)
           // reach the handler.
@@ -472,7 +534,7 @@ export class ToolRegistry {
           }
 
           const preflight = this.#preflights.has(extra)
-          const requestContext: SessionRequestContext = { preflight }
+          const requestContext: SessionRequestContext = { preflight, ...requestIdentity(extra, server) }
           if (capabilities && definition.name === 'filesystem'
             && capabilities.roots && typeof capabilities.roots === 'object') {
             let clientRoots = validState?.clientRoots

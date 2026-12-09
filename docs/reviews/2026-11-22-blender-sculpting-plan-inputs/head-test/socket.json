@@ -1,0 +1,167 @@
+{
+ "target": {
+  "x": 0.337,
+  "z": -0.12,
+  "a": 0.19,
+  "b": 0.12,
+  "d": 0.1
+ },
+ "seconds": 29.9,
+ "strokes": 36,
+ "waits": 0,
+ "log": [
+  {
+   "round": 0,
+   "strokes": 6,
+   "per": 0.012,
+   "eye": {
+    "max": 0.071,
+    "rms": 0.0273
+   },
+   "truth": {
+    "max": 0.073,
+    "rms": 0.0272
+   },
+   "eyes_differ": {
+    "max": 0.003,
+    "rms": 0.001
+   }
+  },
+  {
+   "round": 1,
+   "strokes": 7,
+   "per": 0.012,
+   "eye": {
+    "max": 0.052,
+    "rms": 0.0177
+   },
+   "truth": {
+    "max": 0.053,
+    "rms": 0.0176
+   },
+   "eyes_differ": {
+    "max": 0.004,
+    "rms": 0.0013
+   }
+  },
+  {
+   "round": 2,
+   "strokes": 6,
+   "per": 0.013,
+   "eye": {
+    "max": 0.034,
+    "rms": 0.0114
+   },
+   "truth": {
+    "max": 0.031,
+    "rms": 0.0111
+   },
+   "eyes_differ": {
+    "max": 0.005,
+    "rms": 0.0015
+   }
+  },
+  {
+   "round": 3,
+   "strokes": 4,
+   "per": 0.014,
+   "eye": {
+    "max": 0.029,
+    "rms": 0.0084
+   },
+   "truth": {
+    "max": 0.028,
+    "rms": 0.0085
+   },
+   "eyes_differ": {
+    "max": 0.005,
+    "rms": 0.0016
+   }
+  },
+  {
+   "round": 4,
+   "strokes": 3,
+   "per": 0.015,
+   "eye": {
+    "max": 0.023,
+    "rms": 0.0079
+   },
+   "truth": {
+    "max": 0.023,
+    "rms": 0.0079
+   },
+   "eyes_differ": {
+    "max": 0.005,
+    "rms": 0.0017
+   }
+  },
+  {
+   "round": 5,
+   "strokes": 3,
+   "per": 0.013,
+   "eye": {
+    "max": 0.017,
+    "rms": 0.0058
+   },
+   "truth": {
+    "max": 0.015,
+    "rms": 0.0059
+   },
+   "eyes_differ": {
+    "max": 0.005,
+    "rms": 0.0016
+   }
+  },
+  {
+   "round": 6,
+   "strokes": 3,
+   "per": 0.017,
+   "eye": {
+    "max": 0.016,
+    "rms": 0.0063
+   },
+   "truth": {
+    "max": 0.016,
+    "rms": 0.0062
+   },
+   "eyes_differ": {
+    "max": 0.007,
+    "rms": 0.0018
+   }
+  },
+  {
+   "round": 7,
+   "strokes": 3,
+   "per": 0.017,
+   "eye": {
+    "max": 0.015,
+    "rms": 0.0054
+   },
+   "truth": {
+    "max": 0.014,
+    "rms": 0.0054
+   },
+   "eyes_differ": {
+    "max": 0.007,
+    "rms": 0.0017
+   }
+  },
+  {
+   "round": 8,
+   "strokes": 1,
+   "per": 0.014,
+   "eye": {
+    "max": 0.012,
+    "rms": 0.0045
+   },
+   "truth": {
+    "max": 0.012,
+    "rms": 0.0044
+   },
+   "eyes_differ": {
+    "max": 0.007,
+    "rms": 0.0017
+   }
+  }
+ ]
+}

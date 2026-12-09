@@ -1,3 +1,6 @@
+import { BlenderBridgeError, type BlenderBridge, type SculptCheck } from './blender-handlers.js'
+import { describeChange } from './measure-handlers.js'
+import { expandStrokes, type Stroke } from './stroke-shapes.js'
 import { execFileSync as defaultExecFileSync } from 'node:child_process'
 import type { AXBounds, NativeModule } from '../native.js'
 import { offThread } from './native-async.js'
@@ -20,7 +23,7 @@ type ExecFile = typeof defaultExecFileSync
 const INPUT_TOOLS = new Set([
   'click', 'set_target', 'get_target',
   'left_click', 'right_click', 'middle_click', 'double_click', 'triple_click',
-  'mouse_move', 'left_click_drag', 'mouse_drag', 'left_mouse_down', 'left_mouse_up',
+  'mouse_move', 'left_click_drag', 'mouse_drag', 'mouse_strokes', 'left_mouse_down', 'left_mouse_up', 'drag_and_drop', 'touch',
   'cursor_position', 'scroll', 'type', 'key', 'hold_key',
   'read_clipboard', 'write_clipboard', 'multi_select', 'multi_edit',
 ])
@@ -33,7 +36,7 @@ const NON_PHYSICAL_TOOLS = new Set(['cursor_position', 'read_clipboard', 'write_
  * forgotten hold cannot keep keys down for long.
  */
 export const MAX_HOLD_SECONDS = 10
-/** 7.8.1: keys held across calls (hold_key down) come up by themselves after this long. */
+/** 8.0: keys held across calls (hold_key down) come up by themselves after this long. */
 export const HELD_KEYS_MAX_MS = 60_000
 
 /**
@@ -57,16 +60,19 @@ export const PATH_MIN_MS = 100
 export const PATH_MAX_MS = 5_000
 
 /**
- * 7.8.1 (macOS): apps that take only the first character of a key event's text. Blender's event layer keeps one
+ * 8.0 (macOS): apps that take only the first character of a key event's text. Blender's event layer keeps one
  * character per key event, so Unicode text posted in chunks lost all but the first character of each chunk.
  */
 const ONE_CHARACTER_PER_KEY_APPS = new Set(['org.blenderfoundation.blender'])
 
-/** 7.8.1: the modifiers a click, drag or scroll may hold. */
+/** 8.0: the modifiers a click, drag or scroll may hold. */
 const POINTER_MODIFIERS = new Set(['shift', 'ctrl', 'alt', 'cmd'])
 
+/** 8.0: platforms whose native addon has a pen (`mousePenEvent`): macOS, Windows and Linux. */
+const PEN_PLATFORMS: ReadonlySet<NodeJS.Platform> = new Set<NodeJS.Platform>(['darwin', 'win32', 'linux'])
+
 /**
- * 7.8.1: a pen's pressure along a stroke. `values` are spread evenly over the stroke, so one value is constant, two
+ * 8.0: a pen's pressure along a stroke. `values` are spread evenly over the stroke, so one value is constant, two
  * ramp, three taper, and as many as there are waypoints give one per waypoint (each segment has the same step count).
  */
 export function pressureAt(values: readonly number[], t: number): number {
@@ -80,7 +86,7 @@ export function pressureAt(values: readonly number[], t: number): number {
 /** 7.7.0 (K1): tools that accept `verify: true` (capture the target before and after, and report the effect). */
 export const VERIFIABLE_TOOLS = new Set([
   'click', 'left_click', 'right_click', 'middle_click', 'double_click', 'triple_click', 'scroll', 'type', 'key',
-  'mouse_drag', 'left_click_drag', 'hold_key', 'multi_select', 'multi_edit',
+  'mouse_drag', 'left_click_drag', 'hold_key', 'multi_select', 'multi_edit', 'drag_and_drop',
 ])
 
 /**
@@ -144,7 +150,51 @@ function looksLikeProse(combo: string): boolean {
 }
 
 /** Physical pointer, keyboard, clipboard, and batch-input execution. */
+/**
+ * 8.0 (roadmap T1): touch contacts from `contacts` (each a path of points) or a named gesture: tap {at}, swipe {from,
+ * to, fingers}, pinch {center, from_distance, to_distance} (two fingers on a line), rotate {center, radius, degrees}.
+ */
+export function touchPaths(args: Record<string, unknown>): Array<{ points: Array<[number, number]>; pressure?: number }> {
+  const point = (value: unknown): [number, number] | undefined =>
+    Array.isArray(value) && value.length >= 2 && Number.isFinite(Number(value[0])) && Number.isFinite(Number(value[1])) ? [Number(value[0]), Number(value[1])] : undefined
+  if (Array.isArray(args.contacts)) {
+    return (args.contacts as Array<Record<string, unknown>>).flatMap(contact => {
+      const points = Array.isArray(contact?.path) ? (contact.path as unknown[]).map(point).filter((p): p is [number, number] => p !== undefined) : []
+      return points.length ? [{ points, ...(typeof contact.pressure === 'number' ? { pressure: contact.pressure } : {}) }] : []
+    })
+  }
+  const gesture = args.gesture && typeof args.gesture === 'object' ? args.gesture as Record<string, unknown> : undefined
+  if (!gesture) return []
+  const centre = point(gesture.center) ?? point(gesture.at)
+  if (gesture.kind === 'tap' && centre) return [{ points: [centre, centre] }]
+  if (gesture.kind === 'swipe') {
+    const from = point(gesture.from), to = point(gesture.to)
+    if (!from || !to) return []
+    const fingers = Math.min(5, Math.max(1, Number(gesture.fingers ?? 1)))
+    const dx = to[0] - from[0], dy = to[1] - from[1], length = Math.hypot(dx, dy) || 1
+    const nx = -dy / length * 18, ny = dx / length * 18
+    return Array.from({ length: fingers }, (_, i) => {
+      const offset = i - (fingers - 1) / 2
+      return { points: [[from[0] + nx * offset, from[1] + ny * offset], [to[0] + nx * offset, to[1] + ny * offset]] as Array<[number, number]> }
+    })
+  }
+  if (gesture.kind === 'pinch' && centre) {
+    const start = Number(gesture.from_distance ?? 200) / 2, end = Number(gesture.to_distance ?? 60) / 2
+    return [-1, 1].map(side => ({ points: [[centre[0] + side * start, centre[1]], [centre[0] + side * end, centre[1]]] as Array<[number, number]> }))
+  }
+  if (gesture.kind === 'rotate' && centre) {
+    const radius = Number(gesture.radius ?? 80), degrees = Number(gesture.degrees ?? 90)
+    const steps = Math.max(2, Math.round(Math.abs(degrees) / 10) + 1)
+    return [0, 180].map(base => ({ points: Array.from({ length: steps }, (_, i) => {
+      const angle = ((base + (degrees * i) / (steps - 1)) * Math.PI) / 180
+      return [centre[0] + radius * Math.cos(angle), centre[1] + radius * Math.sin(angle)] as [number, number]
+    }) }))
+  }
+  return []
+}
+
 export class InputHandler {
+  readonly #blender: BlenderBridge | undefined
   readonly #native: NativeModule
   readonly #targets: TargetStateController
   readonly #focus: FocusController
@@ -160,12 +210,13 @@ export class InputHandler {
   readonly #heldKeysMaxMs: number
   /** 8.0: clicks, drags and scrolls travel to their point instead of jumping. */
   readonly #glide: boolean
-  /** 7.8.1: keys down across calls (hold_key down), each with its auto-release timer. */
+  /** 8.0: keys down across calls (hold_key down), each with its auto-release timer. */
   readonly #held = new Map<string, ReturnType<typeof setTimeout>>()
   #exitHook: (() => void) | undefined
 
   constructor(options: {
     native: NativeModule
+    blender?: BlenderBridge
     targets: TargetStateController
     focus: FocusController
     platform?: NodeJS.Platform
@@ -179,15 +230,16 @@ export class InputHandler {
     helper?: MacosHelper
     /** Screen rectangle no pointer action may land in: the Linux status card, which shows on screen to the agent. */
     protectedRegion?: () => CardRect | undefined
-    /** 7.8.1: move the status card off these points when captures cannot see it (macOS), before input lands there. */
+    /** 8.0: move the status card off these points when captures cannot see it (macOS), before input lands there. */
     clearOfCard?: (points: Array<[number, number]>) => Promise<void>
-    /** 7.8.1: aborted when the person pauses or stops the agent, or the session ends; held keys come up then. */
+    /** 8.0: aborted when the person pauses or stops the agent, or the session ends; held keys come up then. */
     haltSignal?: () => AbortSignal
-    /** 7.8.1: how long hold_key down may hold before the keys come up by themselves (default 60 s). */
+    /** 8.0: how long hold_key down may hold before the keys come up by themselves (default 60 s). */
     heldKeysMaxMs?: number
     /** 8.0: `glide` makes pointer actions travel to their point (default `jump`). */
     pointerMotion?: PointerMotion
   }) {
+    this.#blender = options.blender
     this.#native = options.native
     this.#targets = options.targets
     this.#focus = options.focus
@@ -206,6 +258,26 @@ export class InputHandler {
 
   /** 8.0: whether pointer actions glide to their point. */
   pointerMotion(): PointerMotion { return this.#glide ? 'glide' : 'jump' }
+
+  /** 8.0: pointer motion for one target (`set_target {motion}`), and what the call in progress uses. */
+  #targetMotion: { bundleId?: string; windowId?: number; motion: PointerMotion } | undefined
+  #callGlide: boolean | undefined
+
+  /** Whether this call's pointer glides: the target's own motion when the call goes to it, else the global setting. */
+  #glideFor(args: Record<string, unknown>): boolean {
+    const rule = this.#targetMotion
+    if (rule) {
+      const app = typeof args.target_app === 'string' && args.target_app ? args.target_app : undefined
+      const windowId = typeof args.target_window_id === 'number' ? args.target_window_id : undefined
+      let windowApp: string | undefined
+      if (windowId !== undefined && rule.bundleId) { try { windowApp = this.#native.getWindow(windowId)?.bundleId ?? undefined } catch { windowApp = undefined } }
+      const toRule = (app === undefined && windowId === undefined)
+        || (windowId !== undefined && (windowId === rule.windowId || (rule.bundleId !== undefined && windowApp === rule.bundleId)))
+        || (app !== undefined && app === rule.bundleId)
+      if (toRule) return rule.motion === 'glide'
+    }
+    return this.#glide
+  }
 
   /**
    * 8.0: move the cursor from where it is to (x, y) through eased intermediate positions instead of one jump. Without a
@@ -231,7 +303,7 @@ export class InputHandler {
 
   /** 8.0: glide to a point before a pointer action when the session asks for it. */
   async #approach(x: number, y: number, signal?: AbortSignal): Promise<void> {
-    if (this.#glide) await this.#travel(x, y, undefined, signal)
+    if (this.#callGlide ?? this.#glide) await this.#travel(x, y, undefined, signal)
   }
 
   /** 8.0: move through waypoints at a constant speed, `durationMs` in all, with no button held. */
@@ -258,7 +330,7 @@ export class InputHandler {
   heldKeys(): string[] { return [...this.#held.keys()] }
 
   /**
-   * 7.8.1: release keys held across calls: these, or all. Called by hold_key up/release, the auto-release timer, the
+   * 8.0: release keys held across calls: these, or all. Called by hold_key up/release, the auto-release timer, the
    * halt signal (Pause, Stop, take-over, session end) and process exit. A release is never refused.
    */
   releaseHeldKeys(keys?: string[]): string[] {
@@ -411,6 +483,7 @@ export class InputHandler {
       onScreen: state.windowId !== undefined ? Boolean(window?.isOnScreen) : null,
       establishedBy: state.establishedBy,
       establishedAt: state.establishedAt,
+      ...(this.#targetMotion ? { motion: this.#targetMotion.motion } : {}),
     }
   }
 
@@ -434,9 +507,10 @@ export class InputHandler {
     args: Record<string, unknown>,
     route?: InputRoute,
   ): Promise<ToolResult> {
-    // 7.8.1: checked before anything moves, so a bad name changes nothing.
+    // 8.0: checked before anything moves, so a bad name changes nothing.
     const modifiers = this.#modifiers(args)
     const holdKeys = this.#heldKeys(args)
+    this.#callGlide = this.#glideFor(args)
     const chosen = route ?? this.route(tool, args, this.#wouldDo(tool, { ...args, coordinate: [point.x, point.y] }))
     const resolved = this.#targets.resolve(args)
     if (chosen.mode === 'pid' && (modifiers.length > 0 || holdKeys.length > 0)) this.#refuseHeldKeysForPid(tool)
@@ -467,7 +541,17 @@ export class InputHandler {
     return { ...ok(`Clicked (${x}, ${y})${held.length ? ` with ${held.join('+')}` : ''}`), contract: { delivery: 'hid' } }
   }
 
-  /** 7.8.1: `modifiers`, checked against the schema's enum again (run_steps and the aliases reach here too). */
+  /**
+   * 8.0: wheel deltas for the native addon. Down and right are positive here and in the Windows, X11 and libei paths;
+   * CoreGraphics takes up and left as positive, so macOS gets them negated. Before, `scroll {direction: "up"}` scrolled
+   * down on macOS (seen in Blender twice, and measured live in TextEdit: "up" moved the text toward the end).
+   */
+  #wheel(deltaY: number, deltaX: number): [number, number] {
+    const flip = (value: number) => (value === 0 ? 0 : -value)
+    return this.#platform === 'darwin' ? [flip(deltaY), flip(deltaX)] : [deltaY, deltaX]
+  }
+
+  /** 8.0: `modifiers`, checked against the schema's enum again (run_steps and the aliases reach here too). */
   #modifiers(args: Record<string, unknown>): string[] {
     const raw = args.modifiers
     if (raw === undefined) return []
@@ -477,7 +561,7 @@ export class InputHandler {
     return [...new Set(raw as string[])]
   }
 
-  /** 7.8.1: `hold_keys`, resolved to native names (unknown names are refused with the valid ones). */
+  /** 8.0: `hold_keys`, resolved to native names (unknown names are refused with the valid ones). */
   #heldKeys(args: Record<string, unknown>): string[] {
     const raw = args.hold_keys
     if (raw === undefined) return []
@@ -500,7 +584,7 @@ export class InputHandler {
   }
 
   /**
-   * 7.8.1: run a pointer action with keys held down (Blender's blade while C is held, an annotation while D is held).
+   * 8.0: run a pointer action with keys held down (Blender's blade while C is held, an annotation while D is held).
    * The keys come up on every exit path; the native latch also releases them on Stop.
    */
   async #withHeldKeys<T>(keys: readonly string[], act: () => Promise<T>): Promise<T> {
@@ -516,7 +600,7 @@ export class InputHandler {
   }
 
   /**
-   * 7.8.1: a click with modifiers. macOS presses them as keys around the click (Blender ignored flags alone); Windows
+   * 8.0: a click with modifiers. macOS presses them as keys around the click (Blender ignored flags alone); Windows
    * and Linux press the real keys inside each press and release.
    */
   async #clickModified(x: number, y: number, button: string, count: number, modifiers: string[]): Promise<void> {
@@ -538,13 +622,36 @@ export class InputHandler {
    */
   async #verified(args: Record<string, unknown>, act: () => Promise<ToolResult>): Promise<ToolResult> {
     const before = await this.#targetHash(args)
+    const watch = await this.#changeWatch(args)
     const result = await act()
     if (result.isError) return result
     await this.#sleep(250)
     const after = await this.#targetHash(args)
     const effect: Effect = !before || !after ? 'unverified' : before === after ? 'no_visible_change' : 'changed'
-    return { ...result, contract: { ...result.contract, effect } }
+    // 8.0: where it changed and by how much, so a stroke that landed can be told from one that moved the wrong place.
+    const change = effect === 'changed' && watch ? await watch() : undefined
+    return { ...result, contract: { ...result.contract, effect, ...(change ? { change } : {}) } }
   }
+
+  /** 8.0: note the target window now; the returned function says what changed since (boxes in window points). */
+  async #changeWatch(args: Record<string, unknown>): Promise<(() => Promise<Record<string, unknown> | undefined>) | undefined> {
+    const helper = this.#helper
+    let windowId: number | undefined
+    try { windowId = this.#targets.resolve(args).windowId } catch { windowId = undefined }
+    if (windowId === undefined || !helper?.supportsCapture()) return undefined
+    const key = `verify:${windowId}:${++this.#watchSeq}`
+    try { await helper.capture({ windowId, diff: key, diffOnly: true }) } catch { return undefined }
+    return async () => {
+      try {
+        const captured = await helper.capture({ windowId: windowId, diff: key, diffOnly: true, diffHold: true })
+        const bounds = this.#native.getWindow(windowId)?.bounds
+        if (!captured.diff || !bounds) return undefined
+        const described = describeChange(captured.diff, { x: 0, y: 0, width: bounds.width, height: bounds.height })
+        return described.changed === true ? described : undefined
+      } catch { return undefined }
+    }
+  }
+  #watchSeq = 0
 
   async #targetHash(args: Record<string, unknown>): Promise<string | undefined> {
     let windowId: number | undefined
@@ -561,19 +668,22 @@ export class InputHandler {
     tool: string,
     args: Record<string, unknown>,
     signal?: AbortSignal,
+    undoStroke?: () => Promise<ToolResult>,
   ): Promise<ToolResult | undefined> {
     if (!INPUT_TOOLS.has(tool)) return undefined
+    this.#callGlide = this.#glideFor(args)
     if (args.verify === true && VERIFIABLE_TOOLS.has(tool)) {
       const { verify: _verify, ...rest } = args
-      return this.#verified(args, async () => (await this.#handle(tool, rest, signal))!)
+      return this.#verified(args, async () => (await this.#handle(tool, rest, signal, undoStroke))!)
     }
-    return this.#handle(tool, args, signal)
+    return this.#handle(tool, args, signal, undoStroke)
   }
 
   async #handle(
     tool: string,
     args: Record<string, unknown>,
     signal?: AbortSignal,
+    undoStroke?: () => Promise<ToolResult>,
   ): Promise<ToolResult | undefined> {
     const coordinate = (key = 'coordinate'): [number, number] => {
       const value = args[key]
@@ -595,6 +705,11 @@ export class InputHandler {
       await this.#focus.ensure(resolved, this.#focus.strategyFor(tool, args), { tool, force: true })
     }
     // v7.5: decide once where this call's input goes (and refuse while the user is active).
+    // 8.0 (roadmap D3): a drag delivered to a background process never starts a drag session; say so by name.
+    if (tool === 'drag_and_drop' && args.delivery === 'pid') {
+      throw new StructuredToolError('background drag', { error: 'drag_and_drop_session', tool,
+        message: 'A drag-and-drop session starts only from real pointer input to the app in front: a background (pid) drag never drops. Use delivery "hid".' })
+    }
     const route: InputRoute = NON_PHYSICAL_TOOLS.has(tool) ? { mode: 'hid' } : this.route(tool, args, this.#wouldDo(tool, args))
 
     const click = async (button: string, count: number): Promise<ToolResult> => {
@@ -611,7 +726,7 @@ export class InputHandler {
       return click(button, count)
     }
     if (tool === 'set_target') {
-      if (args.clear === true) { this.#targets.clear(); return okJson({ target: null, cleared: true }) }
+      if (args.clear === true) { this.#targets.clear(); this.#targetMotion = undefined; return okJson({ target: null, cleared: true }) }
       const windowId = typeof args.window_id === 'number' ? args.window_id : undefined
       const app = typeof args.app === 'string' && args.app.length > 0 ? args.app : undefined
       const title = typeof args.title === 'string' && args.title.length > 0 ? args.title : undefined
@@ -624,6 +739,10 @@ export class InputHandler {
         resolved = { bundleId: app, ...(window ? { windowId: window.windowId } : {}) }
       }
       this.#targets.update(resolved, 'activation')
+      // 8.0: a pointer motion for this target only (glide for Blender, whose popups close on pointer motion).
+      this.#targetMotion = args.motion === 'glide' || args.motion === 'jump'
+        ? { ...(resolved.bundleId ? { bundleId: resolved.bundleId } : {}), ...(resolved.windowId !== undefined ? { windowId: resolved.windowId } : {}), motion: args.motion }
+        : undefined
       return okJson({ target: this.#describeTarget() })
     }
     if (tool === 'get_target') return okJson({ target: this.#describeTarget() })
@@ -675,6 +794,100 @@ export class InputHandler {
       if (resolved.bundleId) this.#targets.update(resolved, 'pointer')
       const [endX, endY] = waypoints[waypoints.length - 1]
       return ok(`Moved through ${waypoints.length} waypoints to (${endX}, ${endY}) in ${Math.round(pathMs)} ms${holding}`)
+    }
+
+    if (tool === 'touch') {
+      // 8.0 (roadmap T1): touch contacts as a finger makes them, one frame every 16 ms; every contact is lifted on Stop,
+      // Pause or cancel. Windows (InjectTouchInput) and Linux (a uinput touch screen); macOS has no public route.
+      const support = this.#native.touchSupported?.()
+      if (!support?.supported || !this.#native.touchFrame) {
+        throw new StructuredToolError('touch unsupported', { error: 'touch_unsupported', tool,
+          message: support?.reason ?? 'This native addon has no touch injection.',
+          ...(this.#platform === 'darwin' ? { instead: 'pinch: cmd+plus / cmd+minus or ctrl+scroll; rotate: the app\'s rotate command; swipe: arrow keys or scroll' } : {}) })
+      }
+      const resolved = target()
+      const paths = touchPaths(args)
+      if (paths.length === 0 || paths.length > (support.maxContacts || 10)) throw new Error(`Invalid touch: 1 to ${support.maxContacts || 10} contacts`)
+      for (const contact of paths) for (const [x, y] of contact.points) this.#validateCoordinates(x, y)
+      const durationMs = typeof args.duration_ms === 'number' ? Math.min(10_000, Math.max(16, args.duration_ms)) : 300
+      const frames = Math.max(2, Math.round(durationMs / 16))
+      await this.#clearCard(paths.flatMap(contact => contact.points))
+      await focus(resolved)
+      const at = (points: Array<[number, number]>, t: number): [number, number] => {
+        if (points.length === 1) return points[0]
+        const scaled = t * (points.length - 1)
+        const index = Math.min(points.length - 2, Math.floor(scaled))
+        const local = scaled - index
+        return [points[index][0] + (points[index + 1][0] - points[index][0]) * local, points[index][1] + (points[index + 1][1] - points[index][1]) * local]
+      }
+      try {
+        for (let frame = 0; frame < frames; frame++) {
+          signal?.throwIfAborted()
+          const t = frame / (frames - 1)
+          this.#native.touchFrame(paths.map((contact, id) => {
+            const [x, y] = at(contact.points, t)
+            return { id, x: Math.round(x), y: Math.round(y), phase: frame === 0 ? 'down' as const : frame === frames - 1 ? 'up' as const : 'move' as const, ...(contact.pressure !== undefined ? { pressure: contact.pressure } : {}) }
+          }))
+          if (frame < frames - 1) await this.#sleep(16)
+        }
+      } catch (error) {
+        try { this.#native.touchReleaseAll?.() } catch { /* best effort */ }
+        throw error
+      }
+      if (resolved.bundleId) this.#targets.update(resolved, 'pointer')
+      return ok(`Touched with ${paths.length} contact${paths.length === 1 ? '' : 's'} over ${durationMs} ms (${support.route})`)
+    }
+
+    if (tool === 'drag_and_drop') {
+      // 8.0 (roadmap D1, D3): a drag the way a person makes one, so the OS drag-and-drop session starts and the target
+      // accepts the drop: press, hold, move past the drag threshold slowly, travel, hover over the target, release.
+      if (route.mode === 'pid') {
+        throw new StructuredToolError('background drag', { error: 'drag_and_drop_session', tool,
+          message: 'A drag-and-drop session starts only from real pointer input to the app in front: a background (pid) drag never drops. Use delivery "hid".' })
+      }
+      const resolved = target()
+      const from = coordinate('from'), to = coordinate('to')
+      this.#validateCoordinates(from[0], from[1]); this.#validateCoordinates(to[0], to[1])
+      const holdMs = typeof args.hold_ms === 'number' ? Math.min(2000, Math.max(0, args.hold_ms)) : 150
+      const hoverMs = typeof args.hover_ms === 'number' ? Math.min(3000, Math.max(0, args.hover_ms)) : 350
+      await this.#clearCard([from, to])
+      await focus(resolved)
+      await this.#approach(from[0], from[1], signal)
+      this.#native.mouseMove(from[0], from[1])
+      await this.#sleep(60)
+      signal?.throwIfAborted()
+      const dx = to[0] - from[0], dy = to[1] - from[1]
+      const length = Math.hypot(dx, dy) || 1
+      this.#native.mouseButton('press', from[0], from[1])
+      try {
+        await this.#sleep(holdMs)
+        // past the drag threshold (a few points) in small steps, toward the target
+        for (let step = 1; step <= 4; step++) {
+          signal?.throwIfAborted()
+          this.#native.mouseDrag(from[0] + (dx / length) * 2 * step, from[1] + (dy / length) * 2 * step)
+          await this.#sleep(20)
+        }
+        // then the rest at about 1.2 points per ms, 60 moves a second
+        const moves = Math.max(8, Math.round(length / 1.2 / 16))
+        for (let move = 1; move <= moves; move++) {
+          signal?.throwIfAborted()
+          const t = move / moves
+          const ease = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2
+          this.#native.mouseDrag(from[0] + dx * ease, from[1] + dy * ease)
+          await this.#sleep(16)
+        }
+        // hover with a small movement so the drop target highlights and takes the drop
+        for (let waited = 0; waited < hoverMs; waited += 50) {
+          signal?.throwIfAborted()
+          const wiggle = (waited / 50) % 2 === 0 ? 1 : -1
+          this.#native.mouseDrag(to[0] + wiggle, to[1])
+          await this.#sleep(50)
+        }
+        this.#native.mouseDrag(to[0], to[1])
+        await this.#sleep(30)
+      } finally { this.#native.mouseButton('release', to[0], to[1]) }
+      this.#targets.trackClick(resolved)
+      return ok(`Dragged from (${from[0]}, ${from[1]}) and dropped at (${to[0]}, ${to[1]})`)
     }
 
     if (tool === 'left_click_drag') {
@@ -731,7 +944,8 @@ export class InputHandler {
         const sy = route.windowRelative && route.bounds ? route.bounds.y + y : y
         const deltaX = direction === 'left' ? -amount : direction === 'right' ? amount : 0
         const deltaY = direction === 'up' ? -amount : direction === 'down' ? amount : 0
-        const outcome = await this.#deliverPid(route, tool, () => this.#native.mouseScrollToPid!(route.pid, sx, sy, deltaY, deltaX, route.windowId))
+        const [nativeY, nativeX] = this.#wheel(deltaY, deltaX)
+        const outcome = await this.#deliverPid(route, tool, () => this.#native.mouseScrollToPid!(route.pid, sx, sy, nativeY, nativeX, route.windowId))
         if (resolved.bundleId) this.#targets.update(resolved, 'pointer')
         return { ...ok(`Scrolled ${direction} ${amount}${this.#pidNote(route, outcome)}`), contract: { delivery: 'pid', effect: pidEffect(outcome) } }
       }
@@ -743,9 +957,10 @@ export class InputHandler {
       await this.#sleep(15)
       const deltaX = typeof args.delta_x === 'number' ? args.delta_x : direction === 'left' ? -amount : direction === 'right' ? amount : 0
       const deltaY = typeof args.delta_y === 'number' ? args.delta_y : direction === 'up' ? -amount : direction === 'down' ? amount : 0
-      if (modifiers.length === 0) this.#native.mouseScroll(deltaY, deltaX)
-      else if (this.#native.mouseScrollModified) this.#native.mouseScrollModified(deltaY, deltaX, modifiers)
-      else await this.#withHeldKeys(modifiers, async () => this.#native.mouseScroll(deltaY, deltaX))
+      const [nativeY, nativeX] = this.#wheel(deltaY, deltaX)
+      if (modifiers.length === 0) this.#native.mouseScroll(nativeY, nativeX)
+      else if (this.#native.mouseScrollModified) this.#native.mouseScrollModified(nativeY, nativeX, modifiers)
+      else await this.#withHeldKeys(modifiers, async () => this.#native.mouseScroll(nativeY, nativeX))
       if (resolved.bundleId) this.#targets.update(resolved, 'pointer')
       return ok(`Scrolled ${direction} ${amount}${modifiers.length ? ` with ${modifiers.join('+')}` : ''}`)
     }
@@ -767,7 +982,7 @@ export class InputHandler {
         await this.#sleep(30)
       }
       let summary = 'Typed'
-      // 7.8.1: an app that reads one character per key event (Blender) kept only the first character of each text
+      // 8.0: an app that reads one character per key event (Blender) kept only the first character of each text
       // chunk ("Relax Edge Loops" arrived as "R"); short text goes to it as key events unless a mode was asked for.
       const short = text.length <= 100 && !text.includes('\n')
       if (args.mode === 'keys' || (args.mode === undefined && short && this.#readsOneCharacterPerKey(resolved))) {
@@ -914,6 +1129,152 @@ export class InputHandler {
       return { ...ok('Written'), contract: { effect: readBack === text ? 'verified' : 'unverified' } }
     }
 
+    if (tool === 'mouse_strokes') {
+      // 8.0 (opt-in group `strokes`): many strokes in one call. Everything is checked before anything moves, the target
+      // is focused once, and a pause, a stop or the person taking over ends the batch between or inside strokes with
+      // the button and every held key released; the reply says how many strokes ran.
+      const resolved = target()
+      const { strokes, problems } = expandStrokes(args.strokes, {
+        ...(args.spacing !== undefined ? { spacing: args.spacing } : {}), ...(args.button !== undefined ? { button: args.button } : {}),
+        ...(args.modifiers !== undefined ? { modifiers: args.modifiers } : {}), ...(args.hold_keys !== undefined ? { hold_keys: args.hold_keys } : {}),
+        ...(args.pressure !== undefined ? { pressure: args.pressure } : {}),
+      })
+      if (problems.length) throw new StructuredToolError('invalid strokes', { error: 'invalid_arguments', tool, issues: problems.slice(0, 12) })
+      if (!this.#native.mousePress || !this.#native.mouseDragTo || !this.#native.mouseRelease) this.#missingNative('mousePress/mouseDragTo/mouseRelease', 'mouse_strokes')
+      if (strokes.some(stroke => stroke.pressure) && !this.#native.mousePenEvent) {
+        throw new StructuredToolError('pen pressure is unavailable here', {
+          error: 'pressure_unsupported', platform: this.#platform,
+          remediation: ['Omit pressure for mouse strokes; pen pressure needs a native module that has it on this platform.'],
+        })
+      }
+      // On Windows and Linux a pen stroke is drawn with the pen's tip, as mouse_drag says.
+      if (this.#platform !== 'darwin' && strokes.some(stroke => stroke.pressure && stroke.button !== 'left')) {
+        throw new StructuredToolError('a pen stroke uses the pen\'s tip', {
+          error: 'pressure_unsupported', platform: this.#platform,
+          remediation: ['On Windows and Linux use button "left" with pressure, or omit pressure for a right- or middle-button stroke.'],
+        })
+      }
+      const held = strokes.map(stroke => this.#heldKeys({ hold_keys: stroke.holdKeys }))
+      for (const stroke of strokes) for (const [x, y] of [stroke.points[0], stroke.points[stroke.points.length - 1]]) this.#validateCoordinates(x, y)
+      await this.#clearCard(strokes.flatMap(stroke => [stroke.points[0], stroke.points[stroke.points.length - 1]]))
+      await focus(resolved)
+      const hoverMs = typeof args.hover_ms === 'number' ? Math.min(1000, Math.max(0, args.hover_ms)) : 60
+      const pointMs = typeof args.point_ms === 'number' ? Math.min(40, Math.max(2, args.point_ms)) : 8
+      if (args.sculpt_context) {
+        if (args.sculpt_check || !this.#blender || typeof args.target_window_id !== 'number' || strokes.length !== 1) {
+          throw new StructuredToolError('invalid context guard', { error: 'invalid_arguments', tool,
+            message: 'Pass one context-guarded stroke and the observed window id with the Blender bridge enabled.' })
+        }
+        const context = args.sculpt_context as Pick<SculptCheck, 'pid' | 'context_id' | 'window' | 'viewport'>
+        try {
+          await this.#blender.checkContext(context, args.target_window_id, signal)
+          if (this.#native.getFrontmostApp()?.pid !== context.pid || !this.#native.getWindow(args.target_window_id)?.isFocused) {
+            throw new BlenderBridgeError('sculpt_context_changed', 'The Blender window lost focus.')
+          }
+        } catch (error) {
+          throw new StructuredToolError('sculpt context check failed', { error: error instanceof BlenderBridgeError ? error.code : 'sculpt_check_interrupted',
+            tool, ran: 0, message: String(error) })
+        }
+      }
+      if (args.sculpt_check) {
+        const check = args.sculpt_check as SculptCheck
+        if (!this.#blender || typeof args.target_window_id !== 'number' || strokes.length !== 1 ||
+            strokes[0].button !== 'left' || strokes[0].holdKeys.length || this.#held.size ||
+            strokes[0].modifiers.some(key => !['shift', 'ctrl'].includes(key))) {
+          throw new StructuredToolError('invalid checked stroke', { error: 'invalid_arguments', tool,
+            message: 'A checked sculpt stroke needs the enabled Blender bridge, target_window_id and one left-button stroke with no held keys (Shift or Ctrl modifiers are supported).' })
+        }
+        if (check.rollback && !undoStroke) throw new Error('No session undo route for this checked stroke')
+        const windowId = args.target_window_id
+        const stroke = strokes[0]
+        let ran = 0
+        try {
+          const probe = await this.#blender.beginStroke(check, windowId, [stroke.points[0]], signal, stroke.points)
+          try {
+            probe.ready()
+            if (this.#native.getFrontmostApp()?.pid !== check.pid || !this.#native.getWindow(windowId)?.isFocused) {
+              throw new BlenderBridgeError('sculpt_context_changed', 'The observed Blender window lost focus before the stroke.')
+            }
+            this.#checkAbort(signal, 'checked stroke cancelled')
+            try {
+              await this.#stroke(stroke, held[0], hoverMs, pointMs, signal)
+            } catch (error) {
+              // 8.0: interrupted mid-gesture (a pause, a stop, the person taking over). The button is up again, but
+              // part of the stroke may have landed: read what moved while the baseline is still held, and say so.
+              let movement: Awaited<ReturnType<typeof probe.compare>> | undefined
+              try { movement = await probe.compare(null) } catch { /* best effort: the reply says it could not be read */ }
+              const moved = movement ? movement.intended_max > 0 || movement.protected_max > 0 : undefined
+              throw new StructuredToolError('checked stroke interrupted', { error: 'sculpt_check_interrupted', tool, ran: 0, started: true,
+                ...(movement ? { movement, moved } : {}),
+                message: `The stroke was interrupted after it started (${error instanceof Error ? error.message : String(error)}). ${
+                  movement === undefined ? 'What it moved could not be read; inspect the mesh before continuing.'
+                    : moved ? 'Part of it landed (see movement); inspect the mesh, and undo if needed, before continuing.'
+                      : 'The reading shows nothing moved.'}` })
+            }
+            ran++
+            this.#targets.update(resolved, 'pointer')
+            // Give Blender an event-loop turn to commit the release before reading its dependency graph.
+            await sleepAbortable(80, signal)
+            let movement = await probe.compare()
+            for (let retry = 0; retry < 3 && !movement.intended_max && !movement.protected_max; retry++) {
+              await sleepAbortable(80, signal)
+              movement = await probe.compare()
+            }
+            const directional = check.direction === 'in' ? -movement.signed_min :
+              check.direction === 'out' ? movement.signed_max : movement.intended_max
+            const accepted = directional >= check.min_movement && movement.protected_max <= check.protected_tolerance
+            const result = { ran, strokes: 1, points: stroke.points.length, movement }
+            if (accepted) return { ...okJson(result), contract: { effect: 'verified', delivery: 'hid' } }
+            let restored: boolean | undefined
+            if (check.rollback && undoStroke && (movement.intended_max > 0 || movement.protected_max > 0)) {
+              this.#checkAbort(signal, 'checked stroke rollback cancelled')
+              const undo = await undoStroke()
+              restored = false
+              if (!undo.isError) {
+                for (let retry = 0; retry < 4; retry++) {
+                  await sleepAbortable(80, signal)
+                  const read = await probe.compare()
+                  if (read.intended_max === 0 && read.protected_max === 0) { restored = true; break }
+                }
+              }
+            }
+            throw new StructuredToolError('stroke failed its geometric check', { error: 'sculpt_check_failed', tool,
+              ...result, ...(restored !== undefined ? { restored } : {}),
+              message: 'The intended movement or protected-surface tolerance failed. Inspect the measurement before continuing.' })
+          } finally {
+            await probe.release().catch(() => undefined)
+          }
+        } catch (error) {
+          if (error instanceof StructuredToolError) throw error
+          throw new StructuredToolError('sculpt verification failed', { error: error instanceof BlenderBridgeError ? error.code : 'sculpt_check_interrupted',
+            tool, ran, ...(error instanceof BlenderBridgeError ? error.details : {}), message: error instanceof Error ? error.message : String(error) })
+        }
+      }
+      const started = Date.now()
+      let ran = 0
+      let stopped: string | undefined
+      for (const [index, stroke] of strokes.entries()) {
+        if (signal?.aborted) { stopped = 'stopped before this stroke'; break }
+        try {
+          await this.#stroke(stroke, held[index], hoverMs, pointMs, signal)
+          ran++
+        } catch (error) {
+          if (!signal?.aborted) throw error
+          stopped = 'stopped inside this stroke'
+          break
+        }
+      }
+      if (resolved.bundleId) this.#targets.update(resolved, 'pointer')
+      const payload = { strokes: strokes.length, ran, points: strokes.slice(0, ran).reduce((sum, stroke) => sum + stroke.points.length, 0), ms: Date.now() - started }
+      if (stopped) {
+        throw new StructuredToolError('strokes stopped', {
+          error: 'strokes_stopped', tool, ...payload, stopped_at: ran, reason: stopped,
+          message: `${ran} of ${strokes.length} strokes ran; the batch was ${stopped} (a pause, a stop, the person taking over, or a cancel). The button and held keys are released.`,
+        })
+      }
+      return { content: [{ type: 'text', text: JSON.stringify(payload) }], structuredContent: payload, contract: { delivery: 'hid' } }
+    }
+
     if (tool === 'mouse_drag') {
       const resolved = target()
       const path = (Array.isArray(args.path) ? args.path : []) as [number, number][]
@@ -921,7 +1282,7 @@ export class InputHandler {
       const button = typeof args.button === 'string' ? args.button : 'left'
       const modifiers = this.#modifiers(args)
       const steps = typeof args.steps === 'number' ? args.steps : 8
-      // 7.8.1: held keys, keys pressed mid-drag and pen pressure, all checked before anything moves.
+      // 8.0: held keys, keys pressed mid-drag and pen pressure, all checked before anything moves.
       const holdKeys = this.#heldKeys(args)
       const keyPresses = this.#dragKeyPresses(args.key_presses, path.length)
       const pressure = this.#dragPressure(args.pressure)
@@ -940,12 +1301,22 @@ export class InputHandler {
       }
       for (const [x, y] of path) this.#validateCoordinates(x, y)
       await this.#clearCard(path)
-      if (pressure && (this.#platform !== 'darwin' || !this.#native.mousePenEvent)) {
+      // 8.0: the pen is whatever the addon offers as mousePenEvent: tablet-point mouse events on macOS, a synthetic
+      // pen on Windows, a uinput tablet on Linux. An addon without it is older than this release, or a platform
+      // with no pen.
+      if (pressure && !this.#native.mousePenEvent) {
         throw new StructuredToolError('pen pressure is unavailable here', {
           error: 'pressure_unsupported', platform: this.#platform,
-          remediation: [this.#platform === 'darwin'
-            ? 'The native module predates pen pressure; rebuild it (npm run build:native) or reinstall the package.'
-            : 'Pen pressure is macOS only in this release; omit pressure for a mouse drag.'],
+          remediation: [PEN_PLATFORMS.has(this.#platform)
+            ? 'The native module predates pen pressure on this platform; rebuild it (npm run build:native) or reinstall the package. Omit pressure for a mouse drag.'
+            : 'This platform has no pen; omit pressure for a mouse drag.'],
+        })
+      }
+      // On Windows and Linux the stroke is drawn by a pen device, and a pen has a tip, not three buttons.
+      if (pressure && this.#platform !== 'darwin' && button !== 'left') {
+        throw new StructuredToolError(`a pen stroke uses the pen's tip, not the ${button} button`, {
+          error: 'pressure_unsupported', platform: this.#platform, button,
+          remediation: ['On Windows and Linux pressure belongs to the pen\'s tip: use button "left" with pressure, or omit pressure for a right- or middle-button drag.'],
         })
       }
       await focus(resolved)
@@ -987,7 +1358,9 @@ export class InputHandler {
           }
         } finally {
           // Never leave a button or modifier stuck down, even on abort. A pen ends at full pressure: the app keeps the
-          // last pressure it saw, and the plain mouse should behave as it did before the stroke.
+          // last pressure it saw, and the plain mouse should behave as it did before the stroke. That is macOS, whose
+          // pen cannot leave proximity; on Windows and Linux the release lifts the pen where it is and takes it out
+          // of range, and this pressure and point are not used.
           if (pen) pen(endX, endY, button, modifiers, 2, 1)
           else this.#native.mouseRelease!(endX, endY, button, modifiers)
         }
@@ -1106,7 +1479,7 @@ export class InputHandler {
    * older native module, each character goes through `keyPress` with its US-ANSI
    * combo, and characters no key produces are sent as text.
    */
-  /** 7.8.1 (macOS): does the target read only the first character of a key event's text? */
+  /** 8.0 (macOS): does the target read only the first character of a key event's text? */
   #readsOneCharacterPerKey(resolved: ResolvedTarget): boolean {
     if (this.#platform !== 'darwin') return false
     let bundleId = resolved.bundleId
@@ -1137,7 +1510,7 @@ export class InputHandler {
     return `Typed ${keys} key${keys === 1 ? '' : 's'}${unicode ? ` and ${unicode} character(s) as text` : ''} (layout: us_ansi)`
   }
 
-  /** 7.8.1: `key_presses` of mouse_drag: each key resolved and its waypoint in range, before the drag starts. */
+  /** 8.0: `key_presses` of mouse_drag: each key resolved and its waypoint in range, before the drag starts. */
   #dragKeyPresses(raw: unknown, waypoints: number): { at: number; key: string; combo: string }[] {
     if (raw === undefined) return []
     if (!Array.isArray(raw)) throw new Error('Invalid key_presses: expected [{at, key}]')
@@ -1152,7 +1525,7 @@ export class InputHandler {
     })
   }
 
-  /** 7.8.1: `pressure` of mouse_drag as a list of 0-1 values, or undefined for a mouse drag. */
+  /** 8.0: `pressure` of mouse_drag as a list of 0-1 values, or undefined for a mouse drag. */
   #dragPressure(raw: unknown): number[] | undefined {
     if (raw === undefined) return undefined
     const values = typeof raw === 'number' ? [raw] : raw
@@ -1163,7 +1536,7 @@ export class InputHandler {
     return values as number[]
   }
 
-  /** 7.8.1: the card is not in captures on macOS, so it moves aside rather than take input meant for the app under it. */
+  /** 8.0: the card is not in captures on macOS, so it moves aside rather than take input meant for the app under it. */
   async #clearCard(points: ReadonlyArray<readonly [number, number]>): Promise<void> {
     if (this.#clearOfCard && points.length > 0) await this.#clearOfCard(points.map(([x, y]) => [x, y] as [number, number]))
   }
@@ -1222,6 +1595,33 @@ export class InputHandler {
         ? [Math.round(bounds.x + bounds.width / 2), Math.round(bounds.y + bounds.height / 2)]
         : undefined
     } catch { return undefined }
+  }
+
+  /** 8.0: one stroke of a mouse_strokes batch: hover at its start, press, travel its points, release. */
+  async #stroke(stroke: Stroke, holdKeys: readonly string[], hoverMs: number, pointMs: number, signal?: AbortSignal): Promise<void> {
+    const [startX, startY] = stroke.points[0]
+    const [endX, endY] = stroke.points[stroke.points.length - 1]
+    const pen = stroke.pressure ? this.#native.mousePenEvent!.bind(this.#native) : undefined
+    this.#native.mouseMove(startX, startY)
+    if (hoverMs > 0) await this.#sleep(hoverMs)
+    this.#checkAbort(signal, 'mouse_strokes aborted before press')
+    await this.#withHeldKeys(holdKeys, async () => {
+      if (pen) pen(startX, startY, stroke.button, stroke.modifiers, 0, stroke.pressure![0])
+      else this.#native.mousePress!(startX, startY, stroke.button, stroke.modifiers)
+      try {
+        for (let index = 1; index < stroke.points.length; index++) {
+          this.#checkAbort(signal, 'mouse_strokes aborted mid-stroke')
+          const [x, y] = stroke.points[index]
+          if (pen) pen(x, y, stroke.button, stroke.modifiers, 1, stroke.pressure![index])
+          else this.#native.mouseDragTo!(x, y, stroke.button, stroke.modifiers)
+          await this.#sleep(pointMs)
+        }
+      } finally {
+        // Never leave a button or a key down, even on abort. A pen ends at full pressure, as mouse_drag's does.
+        if (pen) pen(endX, endY, stroke.button, stroke.modifiers, 2, 1)
+        else this.#native.mouseRelease!(endX, endY, stroke.button, stroke.modifiers)
+      }
+    })
   }
 
   #checkAbort(signal: AbortSignal | undefined, message: string): void {

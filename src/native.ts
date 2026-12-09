@@ -201,6 +201,22 @@ export interface WindowRecord {
   displayId: number
 }
 
+/** 8.0 (arrange_windows): what to change; a missing field is left as it is. */
+export interface WindowFrameRequest { x?: number; y?: number; width?: number; height?: number; state?: 'normal' | 'minimized' | 'maximized' | 'fullscreen' }
+export interface WindowFrameReply {
+  windowId: number
+  ok: boolean
+  frame: { x: number; y: number; width: number; height: number } | null
+  state: 'normal' | 'minimized' | 'maximized' | 'fullscreen' | null
+  reason?: 'window_not_found' | 'refused' | 'unsupported' | 'failed' | null
+  detail?: string | null
+}
+
+/** 8.0: a status icon in the macOS menu bar. */
+export interface MenuExtra { pid: number; app: string; app_name: string; index: number; name: string | null; value: string | null; id: string | null; frame: { x: number; y: number; width: number; height: number } | null }
+/** 8.0: a notification banner or alert on screen (macOS). */
+export interface NotificationEntry { id: string | null; kind: string; app: string | null; title: string | null; subtitle: string | null; body: string | null; description?: string | null; actions: string[]; frame: { x: number; y: number; width: number; height: number } | null }
+
 export interface NativeModule {
   /** Host-only macOS Keychain access. Never registered as an MCP tool. */
   keychainGetGenericPassword?(service: string, account: string): string | null | undefined
@@ -255,17 +271,24 @@ export interface NativeModule {
   mouseDragTo?(x: number, y: number, button: string, modifiers: string[]): void
   mouseRelease?(x: number, y: number, button: string, modifiers: string[]): void
   /**
-   * 7.8.1 (macOS): click with modifiers pressed as keys around it (and carried as flags), so apps that track modifiers
+   * 8.0 (macOS): click with modifiers pressed as keys around it (and carried as flags), so apps that track modifiers
    * from flagsChanged events (Blender) see them. Elsewhere the handler uses mousePress/mouseRelease, which already
    * press the real keys.
    */
   mouseClickModified?(x: number, y: number, button: string, count: number, modifiers: string[]): void
-  /** 7.8.1 (macOS): scroll with modifiers pressed as keys around it. */
+  /** 8.0 (macOS): scroll with modifiers pressed as keys around it. */
   mouseScrollModified?(dy: number, dx: number, modifiers: string[]): void
   /**
-   * 7.8.1 (macOS): one event of a pen stroke, `phase` 0 press, 1 drag, 2 release, with pressure 0-1 (the
-   * tablet-point subtype). End a stroke with a release at 1.0: an app keeps the last pressure until the pen leaves
-   * proximity, which a synthetic event cannot signal.
+   * One event of a pen stroke, `phase` 0 press, 1 drag, 2 release, with pressure 0-1.
+   *
+   * 8.0 (macOS): mouse events with the tablet-point subtype. End a stroke with a release at 1.0: an app keeps the
+   * last pressure until the pen leaves proximity, which a synthetic event cannot signal.
+   *
+   * 8.0 (Windows, Linux; written, not yet run there): a pen device of the server's own, a synthetic pen
+   * (InjectSyntheticPointerInput, Windows 10 1809) or a uinput tablet. `button` must be `left` (the tip). Modifiers
+   * go down as keys at the press and come up at the release. The release lifts the pen where it is and takes it out
+   * of range; its point and pressure are not used. Throws `pen_unavailable: …` when the device cannot be made
+   * (no access to /dev/uinput, an older Windows) and `pen_misplaced: …` when an X11 pointer does not follow the pen.
    */
   mousePenEvent?(x: number, y: number, button: string, modifiers: string[], phase: number, pressure: number): void
   cursorPosition(): { x: number; y: number }
@@ -314,6 +337,8 @@ export interface NativeModule {
     reason: string | null
   }
   listWindows(bundleId?: string): Array<WindowRecord>
+  /** 8.0 (arrange_windows, macOS): on-screen windows first, then off-screen ones with a title (minimised, hidden). */
+  listWindowsAll?(bundleId?: string): Array<WindowRecord>
   /** v7.5 (macOS): AX title/role/subrole/modal/bounds for each AXWindow of `pid`. */
   getWindowAxInfo?(pid: number): Array<{
     title: string | null
@@ -328,6 +353,17 @@ export interface NativeModule {
   // Display
   getDisplaySize(displayId?: number): { x?: number; y?: number; width: number; height: number; pixelWidth: number; pixelHeight: number; scaleFactor: number; displayId: number }
   listDisplays(): Array<{ x?: number; y?: number; width: number; height: number; scaleFactor: number; displayId: number }>
+  /** 8.0 (arrange_windows): each display's bounds and work area (without the menu bar and Dock, or the taskbar). */
+  displayWorkAreas?(): Array<{ displayId: number; x: number; y: number; width: number; height: number; work: { x: number; y: number; width: number; height: number }; main: boolean; builtIn: boolean | null; name?: string | null }>
+  /** 8.0 (arrange_windows): set a window's state and frame, and read them back. */
+  setWindowFrame?(windowId: number, request: WindowFrameRequest): WindowFrameReply
+  setWindowFrameAsync?(windowId: number, request: WindowFrameRequest): Promise<WindowFrameReply>
+  /** 8.0 (dock, macOS): the Dock's items from its accessibility tree; null elsewhere. */
+  dockItems?(): { running: boolean; rect: { x: number; y: number; width: number; height: number } | null; items: Array<{ title: string | null; kind: string; running: boolean; badge: string | null; url: string | null }> } | null
+  /** 8.0 (dock, Windows): the taskbar's edge, rectangle, autohide and alignment; null elsewhere. */
+  taskbarState?(): { found: boolean; edge: 'bottom' | 'left' | 'right' | 'top' | null; rect: { x: number; y: number; width: number; height: number } | null; autohide: boolean; alignment: 'left' | 'center' | null; build: number } | null
+  /** 8.0 (dock, Windows): set autohide and alignment, then the state with `failures`; null elsewhere. */
+  taskbarSet?(request: { autohide?: boolean; alignment?: string }): Record<string, unknown> | null
   // Screenshot
   takeScreenshot(width?: number, targetApp?: string, quality?: number, previousHash?: string, windowId?: number, displayId?: number): {
     base64?: string
@@ -386,6 +422,14 @@ export interface NativeModule {
   getUiTree(windowId: number, maxDepth?: number): AXElement
   /** Currently focused AX element (or null). */
   getFocusedElement(): AXElement | null
+  /** 8.0 (Windows, Linux): multi-touch injection. macOS has no public route and says so. */
+  touchSupported?(): { supported: boolean; route: string; maxContacts: number; reason?: string }
+  touchFrame?(contacts: Array<{ id: number; x: number; y: number; phase: 'down' | 'move' | 'up'; pressure?: number }>): void
+  touchReleaseAll?(): void
+  /** 8.0 (B3, Linux): input to the agent's own X display through XTest; answers whether the platform has the route. */
+  setAgentDisplayInput?(on: boolean): boolean
+  /** 8.0 (macOS): the AX element under a screen point, with its app's pid, or null. */
+  elementAtPoint?(x: number, y: number): (AXElement & { pid?: number }) | null
   /** Depth-first search within the window's AX tree. */
   findElement(
     windowId: number,
@@ -471,6 +515,30 @@ export interface NativeModule {
   writeClipboard?(text: string): void
   /** 7.7.0 (K9): the clipboard holds an image, a PDF or files (every platform). */
   clipboardHasNonText?(): boolean
+  /** 8.0 (desktop extras): battery, thermal state and memory pressure (macOS, Windows); null on Linux. */
+  machineStatus?(): unknown
+  /** 8.0: the keyboard input sources (macOS: Text Input Sources; Windows: keyboard layouts). Main thread only on macOS. */
+  inputSources?(): { current?: { id: string | null; name: string | null } | null; sources?: Array<{ id: string; name: string }>; error?: string } | null
+  selectInputSource?(wanted: string): { ok: boolean; id?: string; name?: string; error?: string; sources?: Array<{ id: string; name: string }> } | null
+  /** 8.0 (macOS): sound devices through Core Audio. */
+  audioDevices?(): { output: Array<{ id: string; name: string }>; input: Array<{ id: string; name: string }>; default_output: string | null; default_input: string | null; input_volume: number | null; input_mute: boolean | null } | null
+  setDefaultAudioDevice?(kind: 'output' | 'input', id: string): { ok: boolean; error?: string } | null
+  setInputLevel?(volume?: number | null, mute?: boolean | null): { ok: boolean; error?: string } | null
+  /** 8.0 (macOS): the menu bar's status icons. */
+  menuExtras?(): { items: MenuExtra[] } | null
+  menuExtrasAsync?(): Promise<{ items: MenuExtra[] } | null>
+  menuExtraPress?(pid: number, index: number, expect?: string | null, path?: string[] | null, close?: boolean | null): Record<string, unknown> | null
+  menuExtraPressAsync?(pid: number, index: number, expect?: string | null, path?: string[] | null, close?: boolean | null): Promise<Record<string, unknown> | null>
+  menuExtraClose?(pid: number, index: number): { closed: boolean } | null
+  /** 8.0 (macOS): notification banners and alerts on screen. */
+  notifications?(): { notifications: NotificationEntry[] } | null
+  notificationsAsync?(): Promise<{ notifications: NotificationEntry[] } | null>
+  notificationAct?(id: string, index: number | null | undefined, action: string): Record<string, unknown> | null
+  notificationActAsync?(id: string, index: number | null | undefined, action: string): Promise<Record<string, unknown> | null>
+  /** 8.0 (macOS): the app that opens a type (`ext`, `uti`, `mime`) or a URL `scheme`, and the apps that can. */
+  defaultApp?(kind: string, value: string): Record<string, unknown> | null
+  /** 8.0 (macOS): make an app the default; waits up to `waitMs` for the system (the person confirms a new browser). */
+  setDefaultAppAsync?(kind: string, value: string, bundleId: string, waitMs?: number | null): Promise<Record<string, unknown> | null>
   /** Draw annotations and grid lines on an image. Cross-platform. */
   annotateImage(base64Jpeg: string, annotations: string | null, gridCols: number | null, gridRows: number | null, quality: number | null): { base64: string; width: number; height: number; mimeType: string }
   /** Crop a region from a base64 image at full resolution. Cross-platform. */

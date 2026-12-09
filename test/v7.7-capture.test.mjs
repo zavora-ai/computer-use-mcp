@@ -104,7 +104,9 @@ test('a helper that dies before replying is replaced and the call asked once mor
 })
 
 test('a stalled call times out as helper_timeout, stops the helper, and the next call gets a fresh one', async () => {
-  const f = serveFixture('stall-first', { callTimeoutMs: 200 })
+  // The first helper stalls forever, so any timeout catches it; 1 s leaves the second call, on a freshly started
+  // helper, room under a loaded test run (200 ms failed now and then in the full suite).
+  const f = serveFixture('stall-first', { callTimeoutMs: 1000 })
   await assert.rejects(f.helper.capture({ windowId: 1 }), error => error instanceof HelperFailure && error.code === 'helper_timeout')
   const stalled = Number(f.spawns()[0][0])
   assert.ok(await gone(stalled), 'the stalled helper was stopped')
@@ -323,7 +325,9 @@ test('wait_for_text confirms a fast hit with accurate OCR, and a single check (t
   const once = reader({ fast: [ocrOf('x')], accurate: [ocrOf('x')] })
   const timeout = await handleAgentDesktopTool('wait_for_text', { target_window_id: 7, text: 'never', timeout_ms: 0 }, once.context)
   assert.equal(timeout.structuredContent.error, 'timeout')
-  assert.deepEqual(once.reads, ['accurate'], 'the last poll before the timeout is accurate')
+  assert.equal(once.reads[0], 'accurate', 'the last poll before the timeout is accurate')
+  // 8.0: before reporting the timeout, the window is read again in tiles, accurately.
+  assert.ok(once.reads.length > 1 && once.reads.every(read => read === 'accurate'), JSON.stringify(once.reads))
 })
 
 test('wait_for_text with fast: true reads fast throughout, fast: false accurate throughout', async () => {
@@ -355,4 +359,32 @@ test('the Accessibility remediation names the macOS 27 row as well', async () =>
   const { ACCESSIBILITY_SETTINGS } = await import('../dist/session/doctor.js')
   assert.match(ACCESSIBILITY_SETTINGS, /Privacy & Security > Accessibility/)
   assert.match(ACCESSIBILITY_SETTINGS, /Device Control and Data Access/)
+})
+
+test('8.0 (21a): the password fields the masks callback names are painted out of captures and OCR reads', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cu-helper-mask-'))
+  const source = join(dir, 'helper.swift')
+  writeFileSync(source, '// fixture')
+  const sha = createHash('sha256').update(readFileSync(source)).digest('hex').slice(0, 8)
+  writeFileSync(join(dir, `macos-agent-helper-${sha}`), '')
+  const calls = []
+  const run = async (file, args) => {
+    if (file === 'codesign') return { code: 0, stdout: '', stderr: '' }
+    calls.push(args)
+    if (args.includes('--out')) writeFileSync(args[args.indexOf('--out') + 1], 'IMG')
+    return { code: 0, stderr: '', stdout: JSON.stringify(args[0] === 'ocr' ? { width: 1, height: 1, lines: [] } : { path: 'x', width: 1, height: 1, hash: 'd', scale: 1, frame: { x: 0, y: 0, width: 1, height: 1 }, mimeType: 'image/png', bytes: 3 }) }
+  }
+  const asked = []
+  const masks = async target => { asked.push(target); return target.windowId === 7 ? [{ x: 300.4, y: 170, width: 200, height: 24 }, { x: 0, y: 0, width: 0, height: 5 }] : [] }
+  const helper = createMacosHelper({ sourcePath: source, cacheDir: dir, platform: 'darwin', darwinRelease: '25.2.0', run, env: { COMPUTER_USE_HELPER_SERVE: 'false' }, masks })
+  await helper.capture({ windowId: 7, format: 'png' })
+  await helper.ocr({ windowId: 7 })
+  await helper.capture({ displayId: 'main', format: 'png' })
+  await helper.ocr({ imagePath: '/tmp/x.png' })
+  assert.equal(calls[0][calls[0].indexOf('--mask') + 1], '300,170,200,24', 'a window capture is masked; an empty rect is dropped')
+  assert.equal(calls[1][calls[1].indexOf('--mask') + 1], '300,170,200,24', 'so is an OCR read of the window')
+  assert.ok(!calls[2].includes('--mask'), 'nothing to mask in front')
+  assert.ok(!calls[3].includes('--mask'), 'an image file the caller gave is not the screen')
+  assert.deepEqual(asked.map(t => t.windowId ?? t.displayId), [7, 7, 'main'])
+  rmSync(dir, { recursive: true, force: true })
 })

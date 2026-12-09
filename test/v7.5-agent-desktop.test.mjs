@@ -251,7 +251,8 @@ test('explicit pid delivery with target_window_id takes window-relative coordina
   await d.input.handle('double_click', { coordinate: [10, 20], target_window_id: 7, delivery: 'pid' })
   assert.deepEqual(d.calls.find(c => c[0] === 'clickToPid'), ['clickToPid', 4242, 110, 50, 'left', 2, 7])
   await d.input.handle('scroll', { coordinate: [10, 20], direction: 'down', amount: 2, target_window_id: 7, delivery: 'pid' })
-  assert.deepEqual(d.calls.find(c => c[0] === 'scrollToPid'), ['scrollToPid', 4242, 110, 50, 2, 0, 7])
+  // 8.0: CoreGraphics takes up as positive, so "down" by 2 is -2 on macOS (it was +2, which scrolled up).
+  assert.deepEqual(d.calls.find(c => c[0] === 'scrollToPid'), ['scrollToPid', 4242, 110, 50, -2, 0, 7])
   await d.input.handle('type', { text: 'stat fps', press_enter: true, target_app: 'com.epicgames.UnrealEditor', delivery: 'pid' })
   assert.ok(d.calls.some(c => c[0] === 'typeToPid' && c[2] === 'stat fps'))
   assert.ok(d.calls.some(c => c[0] === 'keyToPid' && c[2] === 'return'))
@@ -364,4 +365,88 @@ test('screenshot of a window goes through the helper with an exact mapping, and 
   const viaNative = await fallback.handleAsync('screenshot', { target_window_id: 7 })
   assert.equal(viaNative.content[0].data, 'native')
   assert.match(fallback.helperFailure(), /screen_recording_denied/)
+})
+
+test('8.0: when a whole-window read misses small text, click_text and wait_for_text read again in tiles', async () => {
+  const d = desktop()
+  // The whole window reads nothing useful; the tile around (600, 400) window points finds "Subdivide" there.
+  d.helper.ocr = async options => {
+    d.calls.push(['ocr', options])
+    if (!options.region) return { width: 2000, height: 1200, scale: 2, lines: [{ text: 'Mesh', confidence: 0.9, box: { x: 40, y: 10, w: 80, h: 30 } }] }
+    const { x, y, width, height } = options.region
+    const inside = 600 >= x && 600 <= x + width && 400 >= y && 400 <= y + height
+    // The helper answers region reads in window pixels (scale 2), offset back to the window.
+    return { width: 2000, height: 1200, scale: 2, lines: inside ? [{ text: 'Subdivide', confidence: 0.92, box: { x: 1150, y: 790, w: 100, h: 20 } }] : [] }
+  }
+  const clicked = await handleAgentDesktopTool('click_text', { text: 'Subdivide', target_app: 'com.epicgames.UnrealEditor', focus_strategy: 'none' }, d.context)
+  assert.equal(clicked.isError, undefined, JSON.stringify(clicked.structuredContent))
+  assert.equal(clicked.structuredContent.read, 'tiles')
+  assert.equal(clicked.structuredContent.matches, 1, 'a line read twice where tiles overlap counts once')
+  assert.deepEqual(clicked.structuredContent.clicked.box, { x: 575, y: 395, w: 50, h: 10 })
+  const tiles = d.calls.filter(c => c[0] === 'ocr' && c[1].region)
+  assert.ok(tiles.length >= 4 && tiles.every(c => c[1].fast === false), 'accurate reads of at least a 2 x 2 grid')
+
+  const waited = await handleAgentDesktopTool('wait_for_text', { text: 'Subdivide', target_app: 'com.epicgames.UnrealEditor', timeout_ms: 0 }, d.context)
+  assert.equal(waited.structuredContent.found, true)
+  assert.equal(waited.structuredContent.read, 'tiles')
+
+  // A region read is the caller's choice: no tiles then.
+  const before = d.calls.length
+  const regioned = await handleAgentDesktopTool('click_text', { text: 'Subdivide', target_app: 'com.epicgames.UnrealEditor', region: [0, 0, 100, 50] }, d.context)
+  assert.equal(regioned.structuredContent.error, 'text_not_found')
+  assert.equal(d.calls.slice(before).filter(c => c[0] === 'ocr').length, 1)
+})
+
+test('8.0: click_menu clicks the menu\'s own item, not the same word elsewhere, hovering through a submenu', async () => {
+  const d = desktop()
+  // Window at (100, 30), 1000 x 600 points; OCR at scale 2. A header says "General" before the menu opens; the menu
+  // (opened with shift+a at the pointer) shows its own "General" and "Mesh", and hovering Mesh opens "UV Sphere".
+  const line = (text, x, y) => ({ text, confidence: 0.95, box: { x: x * 2, y: y * 2, w: text.length * 14, h: 24 } })
+  const header = [line('General', 20, 10)]
+  const menu = [...header, line('General', 520, 300), line('Mesh', 520, 330)]
+  const submenu = [...menu, line('UV Sphere', 640, 330)]
+  const reads = [header, menu, submenu]
+  d.helper.ocr = async options => { d.calls.push(['ocr', options]); return { width: 2000, height: 1200, scale: 2, lines: reads.length > 1 ? reads.shift() : reads[0] } }
+  const result = await handleAgentDesktopTool('click_menu', { target_app: 'com.epicgames.UnrealEditor', path: ['Mesh', 'UV Sphere'], open: { key: 'shift+a' }, at: [620, 330], hover_ms: 50 }, d.context)
+  assert.equal(result.isError, undefined, JSON.stringify(result.structuredContent))
+  assert.deepEqual(result.structuredContent.path.map(step => step.matched), ['Mesh', 'UV Sphere'])
+  assert.ok(d.calls.some(c => c[0] === 'key' && String(c[1]).includes('a')), 'the menu was opened with the key')
+  const clicks = d.calls.filter(c => c[0] === 'click')
+  assert.equal(clicks.length, 1, 'only the last label is clicked; the first is hovered')
+  assert.ok(Math.abs(clicks[0][1] - (100 + 640 + 9 * 7 / 2)) <= 40 && Math.abs(clicks[0][2] - (30 + 336)) <= 12, JSON.stringify(clicks[0]))
+
+  // The same word outside the menu is never taken: "General" is chosen from what appeared, near the pointer.
+  const g = desktop()
+  const greads = [header, menu]
+  g.helper.ocr = async () => ({ width: 2000, height: 1200, scale: 2, lines: greads.length > 1 ? greads.shift() : greads[0] })
+  const general = await handleAgentDesktopTool('click_menu', { target_app: 'com.epicgames.UnrealEditor', path: ['General'], open: { key: 'shift+a' }, at: [620, 330], hover_ms: 50 }, g.context)
+  const clicked = g.calls.find(c => c[0] === 'click')
+  assert.equal(general.structuredContent.clicked, 'General')
+  assert.ok(clicked[2] > 300, `the menu's General (y about 336), not the header's (y about 46): ${JSON.stringify(clicked)}`)
+
+  // A label that is not there closes the menu and says what it showed.
+  const m = desktop()
+  const mreads = [header, menu]
+  m.helper.ocr = async () => ({ width: 2000, height: 1200, scale: 2, lines: mreads.length > 1 ? mreads.shift() : mreads[0] })
+  const miss = await handleAgentDesktopTool('click_menu', { target_app: 'com.epicgames.UnrealEditor', path: ['Curve'], open: { key: 'shift+a' }, hover_ms: 50 }, m.context)
+  assert.equal(miss.structuredContent.error, 'menu_item_not_found')
+  assert.deepEqual(miss.structuredContent.appeared, ['General', 'Mesh'])
+  assert.ok(m.calls.some(c => c[0] === 'key' && String(c[1]).includes('escape')), 'the menu was closed')
+})
+
+test('8.0: read_tooltips hovers each point and returns the text that appeared there', async () => {
+  const d = desktop()
+  let reads = 0
+  d.helper.ocr = async options => {
+    reads++
+    const tooltip = reads % 2 === 0 // the second read at each point, after the wait
+    return { width: 2000, height: 1200, scale: 2, lines: [
+      { text: 'Viewport', confidence: 0.9, box: { x: options.region.x * 2 + 10, y: options.region.y * 2 + 10, w: 120, h: 24 } },
+      ...(tooltip ? [{ text: reads === 2 ? 'Toggle X-Ray' : 'Viewport Shading', confidence: 0.9, box: { x: options.region.x * 2 + 40, y: options.region.y * 2 + 140, w: 260, h: 24 } }] : []),
+    ] }
+  }
+  const result = await handleAgentDesktopTool('read_tooltips', { target_app: 'com.epicgames.UnrealEditor', points: [[700, 200], [760, 200]], wait_ms: 100 }, d.context)
+  assert.equal(result.isError, undefined, JSON.stringify(result.structuredContent))
+  assert.deepEqual(result.structuredContent.tooltips.map(t => t.text), ['Toggle X-Ray', 'Viewport Shading'])
+  assert.equal(d.calls.filter(c => c[0] === 'move').length >= 2, true, 'the pointer hovered each point')
 })

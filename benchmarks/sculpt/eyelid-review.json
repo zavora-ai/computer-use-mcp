@@ -1,0 +1,13 @@
+{
+  "look_at": [0, 0, 0.003],
+  "lens_mm": 85,
+  "cameras": {"front": [0, -0.085, 0.003], "oblique": [0.047, -0.071, 0.004]},
+  "lights": {"left": [-0.038, -0.05, 0.055], "right": [0.045, -0.05, 0.033]},
+  "light_watts": 0.18,
+  "light_diameter": 0.032,
+  "exposure": 0,
+  "view_transform": "AgX",
+  "poses": [{"name": "neutral", "frame": 1}],
+  "resolution": [384, 384],
+  "samples": 8
+}

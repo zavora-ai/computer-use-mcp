@@ -8,6 +8,7 @@ import { registerBrowserTools } from './browser-tools.js'
 import { DesktopBroker } from './desktop-broker.js'
 import { registerStrategy, UI_EXTENSION } from './strategy.js'
 import { registerLiveTools } from './live-tools.js'
+import { registerBlenderTools } from './blender-tools.js'
 import { registerRunConsole, type RunStore } from './agent-run.js'
 import { principalKey } from './authority.js'
 import { createHash, randomBytes } from 'node:crypto'
@@ -21,6 +22,7 @@ import {
   createMcpHandler,
   createRequestStateCodec,
   type CreateMcpHandlerOptions,
+  type RequestStateCodec,
   type McpHttpHandler,
   type ServerContext,
 } from '@modelcontextprotocol/server'
@@ -32,6 +34,8 @@ import { registerPrompts } from './prompts.js'
 import { registerResources, authorizeResourceAccess } from './resources.js'
 import { isModuleEntrypoint, isStdioEntrypoint } from './entrypoint.js'
 import { envPositiveInt } from './env.js'
+import { SERVER_VERSION } from './version.js'
+import { bundledSkills, loadBundledSkills } from './skills.js'
 import { ToolRegistry } from './registry/registry.js'
 import { approvalTokenParam, defineV7Tools } from './registry/definitions.js'
 import { McpV71Controller } from './mcp-v7.1.js'
@@ -44,6 +48,7 @@ import {
 } from './mcp-tasks.js'
 
 export type { FocusRequired, ToolMeta }
+export { loadBundledSkills, BUNDLED_SKILLS_DIR } from './skills.js'
 
 const FIXED_RESOURCES = new Set([
   'computer://display/main',
@@ -63,22 +68,45 @@ const requestStateKey = process.env.COMPUTER_USE_REQUEST_STATE_SECRET
   ? createHash('sha256').update(process.env.COMPUTER_USE_REQUEST_STATE_SECRET).digest()
   : randomBytes(32)
 
-const requestStateCodec = createRequestStateCodec<{
+type ComputerUseRequestState = {
   kind: 'computer-use-v7.1'
   tool: string
   argsHash: string
   clientRoots?: string[]
   approval?: true
   approvalId?: string
-}>({
-  key: requestStateKey,
-  ttlSeconds: 600,
+}
+
+/**
+ * 8.0: request state is signed with COMPUTER_USE_REQUEST_STATE_SECRET; during a key rotation
+ * COMPUTER_USE_REQUEST_STATE_SECRET_PREVIOUS still verifies (never mints) what the old key signed, for up to the TTL.
+ */
+const requestStateOptions = (key: Uint8Array) => ({
+  key,
+  // 8.0: two minutes, as in the Rust SDK rollout: a round trip (an approval, roots) is answered in seconds, and a
+  // shorter life leaves less time to replay a captured state.
+  ttlSeconds: 120,
   bind: (ctx: ServerContext) => {
     const envelope = ctx.mcpReq.envelope as Record<string, unknown> | undefined
     const clientInfo = envelope?.[CLIENT_INFO_META_KEY] as { name?: unknown } | undefined
     return `${ctx.mcpReq.method}\0${principalKey(ctx.http?.authInfo) ?? String(clientInfo?.name ?? 'local')}`
   },
 })
+const currentRequestStateCodec = createRequestStateCodec<ComputerUseRequestState>(requestStateOptions(requestStateKey))
+const previousRequestStateCodec = process.env.COMPUTER_USE_REQUEST_STATE_SECRET_PREVIOUS
+  ? createRequestStateCodec<ComputerUseRequestState>(requestStateOptions(createHash('sha256').update(process.env.COMPUTER_USE_REQUEST_STATE_SECRET_PREVIOUS).digest()))
+  : undefined
+const requestStateCodec: RequestStateCodec<ComputerUseRequestState> = {
+  mint: (payload, ctx) => currentRequestStateCodec.mint(payload, ctx),
+  verify: async (state, ctx) => {
+    try { return await currentRequestStateCodec.verify(state, ctx) } catch (error) {
+      if (!previousRequestStateCodec) throw error
+      return previousRequestStateCodec.verify(state, ctx)
+    }
+  },
+}
+/** @internal Test seam: the codec the server signs request state with. */
+export const requestStateCodecForTests = requestStateCodec
 
 // An empty or non-numeric value falls back to the default (with a stderr note) instead of throwing at import,
 // which used to kill the server before the transport opened.
@@ -89,6 +117,8 @@ const taskManager = new McpTaskManager({
 })
 
 export interface ServerOptions extends SessionOptions {
+  /** 8.0: false serves no skills over MCP (default: the bundled skills, once `loadBundledSkills()` has finished). */
+  skills?: false
   taskManager?: McpTaskManager
   desktopBroker?: DesktopBroker
   browserBackend?: BrowserBackend
@@ -112,6 +142,15 @@ export interface ServerOptions extends SessionOptions {
    * `COMPUTER_USE_LIVE=true`). Opt-in, like the run console: watching is for a host that has a person in the loop.
    */
   live?: boolean
+  // `blender` (8.0, experimental) comes from SessionOptions: it lists the read-only Blender bridge tools
+  // (`blender_view`, `blender_locate`, `blender_measure`; default `COMPUTER_USE_BLENDER=true`).
+
+  /**
+   * 8.0: list the stroke tools, `mouse_strokes`, `measure_capture` and `stroke_loop` (default:
+   * `COMPUTER_USE_STROKES=true`). Opt-in, for brush work in apps that draw their own canvas; off, they are neither
+   * listed nor callable and cost nothing in the tool list.
+   */
+  strokes?: boolean
 
   /**
    * Desktop session to drive. Supply one to share a single session across the
@@ -167,6 +206,8 @@ function approvalScope(tool: string, args: Readonly<Record<string, unknown>>): s
 export function createComputerUseServer(opts: ServerOptions = {}): McpServer {
   const profile = parseProfile(opts.profile ?? process.env.COMPUTER_USE_PROFILE)
   const activeProfile = parseProfile(opts.activeProfile ?? process.env.COMPUTER_USE_ACTIVE_PROFILE ?? profile)
+  // 8.0: opt-in tool groups (brush work), off unless the host or the environment turns them on.
+  const groups: string[] = (opts.strokes ?? process.env.COMPUTER_USE_STROKES === 'true') ? ['strokes'] : []
   const structuredContent = opts.structuredContent
     ?? (process.env.COMPUTER_USE_STRUCTURED_CONTENT !== 'false')
   const legacyFocusTag = opts.legacyFocusTag
@@ -175,7 +216,7 @@ export function createComputerUseServer(opts: ServerOptions = {}): McpServer {
   const server = new McpServer(
     SERVER_INFO,
     {
-      instructions: buildInstructions(opts.platform ?? process.platform, activeProfile),
+      instructions: buildInstructions(opts.platform ?? process.platform, activeProfile, groups),
       capabilities: {
         logging: {},
         resources: { subscribe: true },
@@ -211,6 +252,17 @@ export function createComputerUseServer(opts: ServerOptions = {}): McpServer {
       Promise.resolve().then(() => opts.notifyResourceUpdated?.(uri)),
     ])
   }
+
+  /**
+   * 8.0 (roadmap H1): a form for the person through the host's own elicitation, for ask_person and hand_off when no
+   * status card is showing (Linux by default). Undefined when the client cannot be asked.
+   */
+  const elicitForm: SessionOptions['elicitForm'] = opts.elicitForm ?? (async (request, signal) => {
+    if (!server.server.getClientCapabilities()?.elicitation) return undefined
+    const result = await server.server.elicitInput({ message: request.message, requestedSchema: request.schema as never },
+      { timeout: request.timeoutMs, ...(signal ? { signal } : {}) })
+    return { action: result.action, ...(result.content ? { content: result.content as Record<string, unknown> } : {}) }
+  })
 
   const elicitApproval = opts.elicitApproval ?? (async ctx => {
     try {
@@ -258,6 +310,9 @@ export function createComputerUseServer(opts: ServerOptions = {}): McpServer {
     lockPath: opts.lockPath,
     disableSessionLock: opts.disableSessionLock,
     elicitApproval: opts.elicitApproval !== undefined ? opts.elicitApproval : elicitApproval,
+    // 8.0: whether this client can be asked at all, so "nobody was asked" is not reported as "declined"
+    canElicit: () => opts.elicitApproval !== undefined || Boolean(server.server.getClientCapabilities()?.elicitation),
+    elicitForm,
     profile,
     getClientRoots: () => mcp.clientRoots(),
     // 7.7.0 (K2): run_steps validates each step exactly as a direct call; the registry is built just below.
@@ -265,6 +320,20 @@ export function createComputerUseServer(opts: ServerOptions = {}): McpServer {
     ...(opts.authHandoff !== undefined ? { authHandoff: opts.authHandoff } : {}),
     ...(opts.pointerMotion !== undefined ? { pointerMotion: opts.pointerMotion } : {}),
     ...(opts.handOffPollMs !== undefined ? { handOffPollMs: opts.handOffPollMs } : {}),
+    ...(opts.keepAliveMs !== undefined ? { keepAliveMs: opts.keepAliveMs } : {}),
+    groups,
+    ...(opts.blender !== undefined ? { blender: opts.blender } : {}),
+    // 8.0: confirmations and audit identity set by an embedding host
+    ...(opts.confirmLabels !== undefined ? { confirmLabels: opts.confirmLabels } : {}),
+    ...(opts.treeDir !== undefined ? { treeDir: opts.treeDir } : {}),
+    ...(opts.screenRecorder !== undefined ? { screenRecorder: opts.screenRecorder } : {}),
+    ...(opts.dragSource !== undefined ? { dragSource: opts.dragSource } : {}),
+    ...(opts.layoutDir !== undefined ? { layoutDir: opts.layoutDir } : {}),
+    ...(opts.mode !== undefined ? { mode: opts.mode } : {}),
+    ...(opts.agentDisplay !== undefined ? { agentDisplay: opts.agentDisplay } : {}),
+    ...(opts.platform ? { platform: opts.platform } : {}),
+    ...(opts.principalId !== undefined ? { principalId: opts.principalId } : {}),
+    ...(opts.sessionId !== undefined ? { sessionId: opts.sessionId } : {}),
     // A host that shows its own pause and stop (or a test) drives the session's control state.
     ...(opts.operatorControl ? { operatorControl: opts.operatorControl } : {}),
   })
@@ -275,6 +344,7 @@ export function createComputerUseServer(opts: ServerOptions = {}): McpServer {
     structuredContent,
     legacyFocusTag,
     ...(opts.platform ? { platform: opts.platform } : {}),
+    groups,
     advertiseApprovalToken: opts.advertiseApprovalToken ?? (process.env.COMPUTER_USE_ADVERTISE_APPROVAL_TOKEN === 'true'),
     fullWireMeta: opts.fullWireMeta ?? (process.env.COMPUTER_USE_FULL_WIRE_META === 'true'),
     approvalTokenSchema: approvalTokenParam,
@@ -319,7 +389,7 @@ export function createComputerUseServer(opts: ServerOptions = {}): McpServer {
     },
   })
 
-  defineV7Tools(registry)
+  defineV7Tools(registry, { groups })
   registry.registerAll(server)
   const extensions = opts.desktopBroker ? registerStrategy(server, registry, opts.desktopBroker) : new Map()
   if (opts.browserBackend) for (const [name, execute] of registerBrowserTools(server, opts.browserBackend, registry)) extensions.set(name, execute)
@@ -346,6 +416,10 @@ export function createComputerUseServer(opts: ServerOptions = {}): McpServer {
   if ((opts.live ?? process.env.COMPUTER_USE_LIVE === 'true') && session.live) {
     for (const [name, execute] of registerLiveTools(server, session.live)) extensions.set(name, execute)
   }
+  // 8.0 (experimental): the read-only Blender bridge, opt-in like live share and outside the catalog.
+  if ((opts.blender ?? process.env.COMPUTER_USE_BLENDER === 'true') && session.blender) {
+    for (const [name, execute] of registerBlenderTools(server, session.blender)) extensions.set(name, execute)
+  }
   ;(opts.taskManager ?? taskManager).install(server, registry, extensions)
   opts.onRegistry?.(registry)
   registerPrompts(server, session)
@@ -357,6 +431,11 @@ export function createComputerUseServer(opts: ServerOptions = {}): McpServer {
     getLastScreenshot: () => session.getLastScreenshot?.(),
     getClientRoots: () => mcp.clientRoots(),
   })
+
+  // 8.0: the bundled skills over MCP, once loaded (the stdio entry and the HTTP handler wait for them; an embedding host
+  // can `await loadBundledSkills()` first, or pass `skills: false`).
+  const skills = opts.skills === false ? undefined : bundledSkills()
+  if (skills) skills.attach(server)
 
   if (!opts.session) {
     const previousClose = server.server.onclose
@@ -382,7 +461,9 @@ export function createComputerUseHttpHandler(
   const httpTasks = opts.taskManager ?? new McpTaskManager()
   // The handler is referenced from inside its own factory callback, which only
   // runs per request — after initialization — so a const self-reference is safe.
+  const maxBody = handlerOptions.maxRequestBodySize ?? MAX_HTTP_BODY_BYTES
   const handler: McpHttpHandler = createMcpHandler(async context => {
+    if (opts.skills !== false) await loadBundledSkills()
     const id = context.requestInfo?.headers.get('computer-use-session')
     const retained = id && opts.desktopBroker ? await opts.desktopBroker.session(principalKey(context.authInfo) ?? 'local', id) : undefined
     return createComputerUseServer({
@@ -395,43 +476,77 @@ export function createComputerUseHttpHandler(
   }, {
     legacy: 'stateless',
     maxSubscriptions: 256,
+    maxRequestBodySize: maxBody,
     ...handlerOptions,
   })
   return {
     ...handler,
     close: async () => { if (!opts.taskManager) httpTasks.close(); await handler.close() },
     fetch: async (request, requestOptions) => {
+      // 8.0 (GHSA-f897-62hf-6gxq): this wrapper reads the body before the SDK does, so it bounds that read itself.
+      let parsed: unknown = requestOptions?.parsedBody
+      if (parsed === undefined && request.method === 'POST') {
+        const peeked = await peekJsonBody(request, maxBody)
+        if (peeked.tooLarge) return bodyTooLarge(maxBody)
+        parsed = peeked.body
+      }
+      const body = parsed as { method?: unknown; id?: unknown } | undefined
       // The SDK shared event bus cannot reauthorize each recipient at delivery.
       // Restricted hosts use explicit status polling until they supply a scoped bus.
       if (opts.authorizeToolCall || opts.desktopBroker) {
-        const body = requestOptions?.parsedBody ?? await request.clone().json().catch(() => undefined)
         if (body?.method === 'subscriptions/listen') return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id,
           error: { code: -32600, message: 'Scoped resource subscriptions unavailable; poll authorized resources instead' } }),
           { status: 200, headers: { 'content-type': 'application/json' } })
       }
-      const taskResponse = await handleHttpTaskExtension(request, requestOptions?.authInfo, httpTasks, opts.authorizeToolCall)
-      return taskResponse ?? handler.fetch(request, requestOptions)
+      const taskResponse = await handleHttpTaskExtension(request, parsed, requestOptions?.authInfo, httpTasks, opts.authorizeToolCall)
+      return taskResponse ?? handler.fetch(request, parsed === undefined ? requestOptions : { ...requestOptions, parsedBody: parsed })
     },
   }
+}
+
+/** 8.0: the most bytes an HTTP request body may hold (the SDK 2.4 default, made explicit so it cannot loosen). */
+export const MAX_HTTP_BODY_BYTES = 4 * 1024 * 1024
+
+/** Read a request's JSON body from a clone, giving up past `max` bytes instead of buffering all of it. */
+async function peekJsonBody(request: Request, max: number): Promise<{ body?: unknown; tooLarge?: boolean }> {
+  const declared = Number(request.headers.get('content-length'))
+  if (Number.isFinite(declared) && declared > max) return { tooLarge: true }
+  const stream = request.clone().body
+  if (!stream) return {}
+  const reader = stream.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    total += value.byteLength
+    if (total > max) {
+      // Not awaited: a tee branch's cancel settles only when the other branch is cancelled too.
+      reader.cancel().catch(() => {})
+      return { tooLarge: true }
+    }
+    chunks.push(value)
+  }
+  try { return { body: JSON.parse(Buffer.concat(chunks).toString('utf8')) } } catch { return {} }
+}
+
+function bodyTooLarge(max: number): Response {
+  return new Response(JSON.stringify({ jsonrpc: '2.0', id: null,
+    error: { code: -32600, message: `Request body exceeds ${max} bytes` } }),
+  { status: 413, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
 }
 
 const TASK_PROTOCOL_METHODS = new Set(['tasks/get', 'tasks/update', 'tasks/cancel'])
 const SERVER_INFO = {
   name: 'computer-use',
   title: 'Computer Use MCP',
-  version: '7.8.0',
+  version: SERVER_VERSION,
   description: 'Cross-platform desktop control with policy-aware automation.',
   websiteUrl: 'https://github.com/zavora-ai/computer-use-mcp',
 }
 
-async function handleHttpTaskExtension(request: Request, authInfo?: Parameters<typeof principalKey>[0], manager = taskManager, authorize?: ServerOptions['authorizeToolCall']): Promise<Response | undefined> {
+async function handleHttpTaskExtension(request: Request, body: unknown, authInfo?: Parameters<typeof principalKey>[0], manager = taskManager, authorize?: ServerOptions['authorizeToolCall']): Promise<Response | undefined> {
   if (request.method !== 'POST') return undefined
-  let body: unknown
-  try {
-    body = await request.clone().json()
-  } catch {
-    return undefined
-  }
   if (!body || typeof body !== 'object' || Array.isArray(body)) return undefined
   const rpc = body as Record<string, unknown>
   if (typeof rpc.method !== 'string' || !TASK_PROTOCOL_METHODS.has(rpc.method)) return undefined
@@ -499,6 +614,7 @@ if (isStdioEntrypoint(process.argv[1]) || isModuleEntrypoint(import.meta.url, pr
   process.on('unhandledRejection', reason => {
     console.error('[computer-use-mcp] unhandled rejection:', reason instanceof Error ? reason.stack ?? reason.message : String(reason))
   })
+  await loadBundledSkills()
   const handle = serveStdio(() => createComputerUseServer(), {
     legacy: 'serve',
     maxSubscriptions: 256,

@@ -277,9 +277,65 @@ mod platform {
         }
     }
 
-    pub fn hold_display_awake(_reason: &str) -> bool {
+    /// 8.0: keep the display awake through the desktop's own inhibitor on the session bus: the freedesktop
+    /// ScreenSaver interface (KDE, Xfce, and most others), else GNOME's session manager with the idle flag (8). Both
+    /// end when the caller's connection closes, so the connection is kept with the cookie.
+    struct Held {
+        connection: zbus::blocking::Connection,
+        cookie: u32,
+        gnome: bool,
+    }
+    static HELD: std::sync::Mutex<Option<Held>> = std::sync::Mutex::new(None);
+
+    const SCREENSAVER: (&str, &str, &str) =
+        ("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver", "org.freedesktop.ScreenSaver");
+    const GNOME_SESSION: (&str, &str, &str) =
+        ("org.gnome.SessionManager", "/org/gnome/SessionManager", "org.gnome.SessionManager");
+
+    fn proxy<'a>(
+        connection: &'a zbus::blocking::Connection,
+        (name, path, interface): (&'static str, &'static str, &'static str),
+    ) -> zbus::Result<zbus::blocking::Proxy<'a>> {
+        zbus::blocking::Proxy::new(connection, name, path, interface)
+    }
+
+    pub fn hold_display_awake(reason: &str) -> bool {
+        let mut held = match HELD.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if held.is_some() {
+            return true;
+        }
+        let Ok(connection) = zbus::blocking::Connection::session() else {
+            return false;
+        };
+        let screensaver = proxy(&connection, SCREENSAVER)
+            .and_then(|p| p.call::<_, _, u32>("Inhibit", &("computer-use-mcp", reason)));
+        if let Ok(cookie) = screensaver {
+            *held = Some(Held { connection, cookie, gnome: false });
+            return true;
+        }
+        let gnome = proxy(&connection, GNOME_SESSION)
+            .and_then(|p| p.call::<_, _, u32>("Inhibit", &("computer-use-mcp", 0u32, reason, 8u32)));
+        if let Ok(cookie) = gnome {
+            *held = Some(Held { connection, cookie, gnome: true });
+            return true;
+        }
         false
     }
 
-    pub fn release_display_awake() {}
+    pub fn release_display_awake() {
+        let mut held = match HELD.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if let Some(h) = held.take() {
+            let _ = if h.gnome {
+                proxy(&h.connection, GNOME_SESSION).and_then(|p| p.call::<_, _, ()>("Uninhibit", &(h.cookie,)))
+            } else {
+                proxy(&h.connection, SCREENSAVER).and_then(|p| p.call::<_, _, ()>("UnInhibit", &(h.cookie,)))
+            };
+        }
+    }
 }

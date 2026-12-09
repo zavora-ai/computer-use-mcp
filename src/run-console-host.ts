@@ -58,7 +58,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawn } from 'node:child_process'
 import { localhostHostValidation, localhostOriginValidation, toNodeHandler } from '@modelcontextprotocol/node'
-import { createComputerUseServer, createComputerUseHttpHandler } from './server.js'
+import { createComputerUseServer, createComputerUseHttpHandler, MAX_HTTP_BODY_BYTES } from './server.js'
 import { connectInProcess } from './client.js'
 import { createSession } from './session.js'
 import { RunStore, type RunAttachment } from './agent-run.js'
@@ -238,6 +238,7 @@ export async function serve({
   const client = await connectInProcess(createComputerUseServer(shared))
   const mcp = createComputerUseHttpHandler(shared)
   const handleMcp = toNodeHandler(mcp, {
+    maxRequestBodySize: MAX_HTTP_BODY_BYTES,
     onerror: (error: Error) => onLog(`mcp transport: ${error.message}`),
   })
   const validateHost = localhostHostValidation()
@@ -416,7 +417,8 @@ export async function serve({
   }
 
   async function callForPageInner(name: string, args: Record<string, unknown> = {}): Promise<ToolResult> {
-    if (name === 'run_say') {
+    // 8.0: the view sends the person's words as run_message (any MCP Apps host); older pages sent run_say.
+    if (name === 'run_say' || name === 'run_message') {
       const text = typeof args.text === 'string' ? args.text.trim() : ''
       const image = args.image as Record<string, unknown> | undefined
       // An attachment on its own is a message: "look at this" needs no sentence.

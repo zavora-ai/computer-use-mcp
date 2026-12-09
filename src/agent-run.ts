@@ -12,10 +12,11 @@
  */
 
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { dirname } from 'node:path'
 import { z, type ZodIssue, type ZodTypeAny } from 'zod'
 import type { McpServer, ServerContext } from '@modelcontextprotocol/server'
-import { RUN_CONSOLE_HTML } from './run-console.js'
+import { RUN_CONSOLE_HTML, COMPOSER_MARKER } from './run-console.js'
 
 export const RUN_CONSOLE_URI = 'ui://computer-use/run-console/v1'
 
@@ -186,6 +187,17 @@ const MAX_ACTIVITY = 400
 /** In-memory run store. Bounded, and oldest-first eviction keeps it that way. */
 export class RunStore {
   readonly #runs = new Map<string, Run>()
+  /**
+   * 8.0: a secret the console view gets in its HTML and the model never sees. `run_message` (the person's turns, from
+   * the view) needs it, so a model cannot plant a "user" turn by calling the tool itself (the 7.6.1 rule).
+   */
+  readonly #composer = randomBytes(24).toString('base64url')
+  composerToken(): string { return this.#composer }
+  acceptsComposer(token: unknown): boolean {
+    if (typeof token !== 'string') return false
+    const given = Buffer.from(token), expected = Buffer.from(this.#composer)
+    return given.length === expected.length && timingSafeEqual(given, expected)
+  }
   readonly #now: () => Date
   /**
    * Where runs are kept between restarts. Unset means memory only, which is the
@@ -844,6 +856,30 @@ export function registerRunConsole(
     }
   })
 
+  // 8.0: the person's turns from the console view, in any MCP Apps host (before, only the bundled console host turned
+  // the view's words into a user turn; elsewhere they were stored as the agent's). Visible to the view only.
+  define('run_message', {
+    description: 'The person\'s message from the run console view. Only the view calls this; agents use run_say.',
+    inputSchema: {
+      runId: runId.optional(),
+      text: z.string().max(4000).describe('What the person typed'),
+      composer: z.string().min(16).max(128).describe('The view\'s composer key'),
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  }, args => {
+    const refuse = (error: string, message: string) => ({ isError: true, content: [{ type: 'text' as const, text: JSON.stringify({ error, tool: 'run_message', message }) }] })
+    if (!store.acceptsComposer(args.composer)) {
+      return refuse('not_the_console', 'Only the run console view can add the person\'s turns. To speak to the person, call run_say.')
+    }
+    if ((args as Record<string, unknown>).image) {
+      return refuse('attachment_unsupported', 'An attached image is saved only by the bundled console host (computer-use-mcp-console); send the message as text here.')
+    }
+    const text = args.text.trim()
+    if (!text) return refuse('invalid_arguments', 'A message needs text.')
+    if (!args.runId) return reply(store.start(text, newRunId()))
+    return reply(store.say(args.runId, 'user', text))
+  })
+
   define('run_console', {
     description: 'Read the current state of a run: prompt, transcript, plan with task statuses, narration and latest screenshot. This is the complete text fallback for hosts that cannot render MCP Apps.',
     inputSchema: { runId },
@@ -854,7 +890,7 @@ export function registerRunConsole(
     contents: [{
       uri: uri.href,
       mimeType: 'text/html;profile=mcp-app',
-      text: RUN_CONSOLE_HTML,
+      text: RUN_CONSOLE_HTML.replace(COMPOSER_MARKER, store.composerToken()),
       _meta: { ui: { csp: { connectDomains: [], resourceDomains: [], frameDomains: [] }, prefersBorder: true } },
     }],
   }))

@@ -5,7 +5,7 @@
 
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { ResourceTemplate, isInputRequiredResult, type ServerContext, type McpServer } from '@modelcontextprotocol/server'
+import { ResourceNotFoundError, ResourceTemplate, isInputRequiredResult, type ServerContext, type McpServer } from '@modelcontextprotocol/server'
 import type { ToolRegistry } from './registry/registry.js'
 import type { Session } from './session.js'
 import { fsRoots, fsRootsViolation } from './session/fs-jail.js'
@@ -196,7 +196,12 @@ export function registerResources(server: McpServer, ctx: ResourceContext): void
       const roots = JSON.parse(authorization.content.find(c => c.type === 'text')?.text ?? '{}').clientRoots ?? ctx.getClientRoots?.()
       const violation = fsRootsViolation(selected, roots)
       if (violation) throw new Error(violation.remediation[0])
-      const stat = fs.statSync(selected)
+      // 8.0: a path that is not there is the SDK's ResourceNotFoundError (the code the protocol version names), not a generic failure.
+      let stat: fs.Stats
+      try { stat = fs.statSync(selected) } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT' || (error as NodeJS.ErrnoException).code === 'ENOTDIR') throw new ResourceNotFoundError(uri.href)
+        throw error
+      }
       if (stat.isDirectory()) {
         const entries = fs.readdirSync(selected, { withFileTypes: true }).slice(0, 1_000)
           .map(entry => ({ name: entry.name, type: entry.isDirectory() ? 'directory' : 'file' }))

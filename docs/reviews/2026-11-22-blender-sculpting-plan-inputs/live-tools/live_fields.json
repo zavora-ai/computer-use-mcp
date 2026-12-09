@@ -1,0 +1,52 @@
+{
+ "normals on a unit sphere (degrees from the true normal)": {
+  "cells": 708,
+  "mean": 0.89,
+  "max": 3.05,
+  "inner_max": 2.52,
+  "sample": [
+   0.486,
+   0.005,
+   0.874
+  ]
+ },
+ "surface of the untouched sphere": {
+  "roughness": 1.5,
+  "turn": {
+   "mean": 4.4,
+   "p95": 7.2,
+   "max": 14.2
+  },
+  "folds": 0
+ },
+ "one Draw stroke (size 70, strength 0.5): its footprint by the depth view": {
+  "height_m": 0.0101,
+  "mesh_m": 0.0093,
+  "width_pt": 63.8,
+  "height_pt": 23.2,
+  "brush_radius_pt": 35
+ },
+ "a wide dent by footprint cover": {
+  "converged": false,
+  "start": {
+   "max": 0.0696,
+   "rms": 0.0257
+  },
+  "final": {
+   "max": 0.0148,
+   "rms": 0.0044
+  },
+  "rounds": 8,
+  "strokes": 42,
+  "ms": 10371,
+  "stopped": "Round 8 was undone: the error rose from 0.0044 to 0.006. That is the second undone round.",
+  "undone": 3
+ },
+ "the dent against the mesh": {
+  "max_m": 0.0127,
+  "rms_m": 0.0042,
+  "deepest_m": 0.0627,
+  "wanted_m": 0.07,
+  "clamped": 0
+ }
+}

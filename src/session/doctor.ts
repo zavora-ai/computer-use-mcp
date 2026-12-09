@@ -18,29 +18,8 @@ export const ACCESSIBILITY_SETTINGS = 'System Settings > Privacy & Security > Ac
  */
 export const STALE_GRANT_FIX = 'If the host is already listed and switched on, remove it with − and add it again: an update can leave an entry that no longer matches the app.'
 
-/**
- * 8.0: macOS 27.3 (beta 2, 2026-11-16) splits Device Control and Data Access. Automation tools get System & App
- * Protection Override, with the apps they may control chosen per app ("Choose Apps", each "At Any Time" or "Ask
- * First"); Accessibility becomes an entitlement for assistive technologies. Written from Apple's notes before a 27.3
- * machine was run: the pane name is what Apple published.
- */
-export const APP_PROTECTION_OVERRIDE_SETTINGS = 'System Settings > Privacy & Security > System & App Protection Override'
-
-/** The macOS version from the Darwin release (`os.release()`): Darwin 25.2 is macOS 26.2, Darwin 26.3 is macOS 27.3. */
-export function macosVersion(darwinRelease: string): { major: number; minor: number } | undefined {
-  const match = /^(\d+)\.(\d+)/.exec(darwinRelease)
-  if (!match) return undefined
-  const darwin = Number(match[1])
-  // Darwin 20 was macOS 11; Apple then numbered macOS 26 after macOS 15 (Darwin 25).
-  const major = darwin >= 25 ? darwin + 1 : darwin - 9
-  return { major, minor: Number(match[2]) }
-}
-
-/** Whether this macOS has the per-app automation grant (27.3 and later). */
-export function hasAppProtectionOverride(darwinRelease: string): boolean {
-  const version = macosVersion(darwinRelease)
-  return version !== undefined && (version.major > 27 || (version.major === 27 && version.minor >= 3))
-}
+export { APP_PROTECTION_OVERRIDE_SETTINGS, macosVersion, hasAppProtectionOverride } from './macos-grants.js'
+import { APP_PROTECTION_OVERRIDE_SETTINGS, hasAppProtectionOverride } from './macos-grants.js'
 
 /** What to tell the person to grant for input and the accessibility tree, on the running macOS. */
 export function accessibilityRemediation(darwinRelease: string = osRelease()): string {
@@ -55,8 +34,9 @@ export function accessibilityRemediation(darwinRelease: string = osRelease()): s
  * whose node_modules holds the previous platform package), and the tools that need them fail.
  */
 export function expectedNativeFunctions(platform: NodeJS.Platform): string[] {
-  const common = ['keyDown', 'keyUp', 'mousePress', 'mouseDragTo', 'mouseRelease']
-  return platform === 'darwin' ? [...common, 'mousePenEvent', 'mouseClickModified', 'mouseScrollModified'] : common
+  // 8.0: mousePenEvent on every platform (tablet events on macOS, a synthetic pen on Windows, a uinput tablet on Linux).
+  const common = ['keyDown', 'keyUp', 'mousePress', 'mouseDragTo', 'mouseRelease', 'mousePenEvent']
+  return platform === 'darwin' ? [...common, 'mouseClickModified', 'mouseScrollModified'] : common
 }
 
 export type DoctorStatus = 'pass' | 'warn' | 'fail' | 'skip'
@@ -109,6 +89,10 @@ export async function runDoctor(options: {
   osRelease?: string
   /** 8.0: which native addon loaded and whether it matches this package. */
   addon?: () => AddonInfo | undefined
+  /** 8.0 (desktop extras): the battery, the disk, the network, heat and memory, and what needs attention. */
+  machine?: () => { reading: Record<string, unknown>; alerts: Array<{ level: 'warn' | 'critical'; text: string }> }
+  /** 8.0 (experimental): the read-only Blender bridge. Supplied only when the option is on; absent, there is no line. */
+  blenderBridge?: () => Promise<{ status: DoctorStatus; summary: string; details?: Record<string, unknown>; remediation?: string[] }>
   /** v7.5: agent-desktop state — helper build, user-active guard, pid delivery records. */
   agentDesktop?: () => Promise<{
     helper?: { ok: boolean; path?: string; reason?: string; remediation?: string; sck?: boolean } | null
@@ -410,6 +394,14 @@ export async function runDoctor(options: {
     }
   }
 
+  if (options.blenderBridge) {
+    try {
+      add({ id: 'blender_bridge', ...await options.blenderBridge() })
+    } catch (error) {
+      add({ id: 'blender_bridge', status: 'warn', summary: failure(error) })
+    }
+  }
+
   if (options.controlStatus) {
     try {
       const control = options.controlStatus()
@@ -447,6 +439,22 @@ export async function runDoctor(options: {
       })
     } catch (error) {
       add({ id: 'status_card', status: 'warn', summary: failure(error) })
+    }
+  }
+
+  // 8.0 (desktop extras): what the status card shows as icons, for an agent that asks before a long job.
+  if (options.machine) {
+    try {
+      const { reading, alerts } = options.machine()
+      add({
+        id: 'machine',
+        status: alerts.length ? 'warn' : 'pass',
+        summary: alerts.length ? alerts.map(alert => alert.text).join(' ') : 'Battery, disk, network, temperature and memory are fine.',
+        details: reading,
+        remediation: ['A low battery, a nearly full disk, no network, heat or low memory can end a long task partway: tell the person before starting one.'],
+      })
+    } catch (error) {
+      add({ id: 'machine', status: 'warn', summary: `The machine could not be read: ${failure(error)}` })
     }
   }
 

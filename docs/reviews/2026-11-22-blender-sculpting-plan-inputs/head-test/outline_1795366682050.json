@@ -1,0 +1,138 @@
+{
+ "seconds": 28.5,
+ "strokes": 45,
+ "calls": 60,
+ "waits": 0,
+ "log": [
+  {
+   "view": "side",
+   "size": 160,
+   "round": 0,
+   "strokes": 6,
+   "gain": 0.4,
+   "iou": 0.9669,
+   "max_px": 17,
+   "rms_px": 5.8
+  },
+  {
+   "view": "side",
+   "size": 160,
+   "round": 1,
+   "strokes": 3,
+   "gain": 0.38,
+   "iou": 0.9707,
+   "max_px": 22,
+   "rms_px": 4.8
+  },
+  {
+   "view": "side",
+   "size": 160,
+   "round": 2,
+   "strokes": 2,
+   "gain": 0.37,
+   "iou": 0.9706,
+   "max_px": 17,
+   "rms_px": 4.9
+  },
+  {
+   "view": "side",
+   "size": 160,
+   "round": 3,
+   "strokes": 1,
+   "gain": 0.38,
+   "iou": 0.9723,
+   "max_px": 15.5,
+   "rms_px": 4.5
+  },
+  {
+   "view": "side",
+   "size": 160,
+   "round": 4,
+   "strokes": 1,
+   "gain": 0.39,
+   "iou": 0.9715,
+   "max_px": 19.5,
+   "rms_px": 4.7
+  },
+  {
+   "view": "side",
+   "size": 160,
+   "round": 5,
+   "strokes": 1,
+   "gain": 0.38,
+   "iou": 0.9728,
+   "max_px": 12,
+   "rms_px": 4.2
+  },
+  {
+   "view": "front",
+   "size": 160,
+   "round": 0,
+   "strokes": 4,
+   "gain": 0.36,
+   "iou": 0.9804,
+   "max_px": 7,
+   "rms_px": 2.9
+  },
+  {
+   "view": "front",
+   "size": 160,
+   "round": 1,
+   "strokes": 2,
+   "gain": 0.35,
+   "iou": 0.9856,
+   "max_px": 6,
+   "rms_px": 2.2
+  },
+  {
+   "view": "side",
+   "size": 90,
+   "round": 0,
+   "strokes": 9,
+   "gain": 0.3,
+   "iou": 0.9768,
+   "max_px": 8.5,
+   "rms_px": 3.5
+  },
+  {
+   "view": "side",
+   "size": 90,
+   "round": 1,
+   "strokes": 8,
+   "gain": 0.26,
+   "iou": 0.9792,
+   "max_px": 8.5,
+   "rms_px": 3
+  },
+  {
+   "view": "side",
+   "size": 90,
+   "round": 2,
+   "strokes": 3,
+   "gain": 0.26,
+   "iou": 0.9806,
+   "max_px": 8.5,
+   "rms_px": 2.7
+  },
+  {
+   "view": "side",
+   "size": 90,
+   "round": 3,
+   "strokes": 2,
+   "gain": 0.28,
+   "iou": 0.9814,
+   "max_px": 5,
+   "rms_px": 2.5
+  },
+  {
+   "view": "front",
+   "size": 90,
+   "round": 0,
+   "strokes": 3,
+   "gain": 0.26,
+   "iou": 0.9892,
+   "max_px": 4.5,
+   "rms_px": 1.7
+  }
+ ]
+}

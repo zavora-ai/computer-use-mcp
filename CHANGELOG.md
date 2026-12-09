@@ -2,9 +2,28 @@
 
 ## v8.0.0 (unreleased)
 
-The next release is 8.0.0; it also carries the unreleased 7.8.1 changes below. Record and replay, and guide mode: the two items of [the 2026-10-25 gaps review](docs/reviews/2026-10-25-computer-use-gaps.md)
-(P2-11, P2-15) that following a Blender tutorial showed matter most, and a hand-off to the person at sign-in and
-verification screens. Desktop lists 39 tools on macOS (47,912 bytes) and full 80 (87,037).
+8.0.0 is about handing work to an agent and taking it back. Replay what worked with a check on every step; a guide
+mode that points and explains and acts on nothing; the person's turn at sign-in and verification screens; and
+questions answered on the status card instead of in the chat. It moves to the MCP TypeScript SDK 2.4 with its security
+fixes, serves the bundled skills over MCP, and adds opt-in brush tools and a read-only Blender bridge (experimental).
+It also takes in the Blender input fixes first numbered 7.8.1, which were never published on their own (from
+[the 2026-11-22 Blender review](docs/reviews/2026-11-22-blender-direct-control.md): driving Blender 5.3 by mouse and
+keyboard alone, each change checked against Blender 5.3.0 on macOS 26.2). The whole v8 roadmap is in 8.0 too (there is
+no 8.1): looking with `observe` and acting on refs, drag and drop as a person does it and files dropped from Finder,
+confirmation before named controls, verified task trees, background mode, the desktop handed between agents, screen
+recording the person controls, an agent display on Linux, touch on Windows and Linux, OCR on Windows, and a full doctor.
+It also arranges windows across displays in one call and keeps named layouts (`arrange_windows`), and reads and changes
+the Dock, the taskbar or a Linux panel, pins included (`dock`), makes desktop shortcuts, trashes, restores and empties the
+trash and searches the system's index (`filesystem`), and reads and changes Wi-Fi, sound, dark mode, the wallpaper and
+other system settings (`system_settings`), and presses system keys and system shortcuts by name on every OS (`key`).
+The status card shows when the battery is low, the disk nearly full, the machine offline, hot or short of memory; a
+file or link opens in a chosen app, and default apps, the keyboard input source and the sound devices are read and set;
+the clipboard carries images and files; notifications are sent on every OS and, on macOS, read, opened and dismissed;
+and menu bar and tray icons are opened and their menus chosen from (`status_items`).
+Desktop lists 42 tools on macOS (49,982 bytes) and full 96 (108,590). The record and replay and guide items are the two from
+[the 2026-10-25 gaps review](docs/reviews/2026-10-25-computer-use-gaps.md) (P2-11, P2-15) that following a Blender
+tutorial showed matter most. The release path and its review are in
+[`docs/reviews/2026-12-06-v8-review-and-release-path.md`](docs/reviews/2026-12-06-v8-review-and-release-path.md).
 
 Checked live in Blender 5.3.0 on macOS 26.2, reading the result back from Blender: seven recorded actions (X-ray on and
 off, a sculpt stroke and its undo, opening and closing the View menu) exported with an `expect` each and replayed with
@@ -29,7 +48,7 @@ paused input (`handed_off`) and put its message on the card until `done`.
 - **`frame` on `run_steps`.** Steps recorded in a window's frame move with the window, and a window of another size
   refuses the batch with `frame_changed` before anything runs.
 - **Guide mode.** `COMPUTER_USE_PROFILE=guide` lists the observation, OCR and wait tools and `agent_pointer`, and
-  nothing that clicks, types or changes the machine (26 tools on macOS, 23 on Windows and Linux), with instructions for
+  nothing that clicks, types or changes the machine (27 tools on macOS, 24 on Windows and Linux), with instructions for
   pointing and explaining. The `guide-me` prompt asks the same of any profile. `agent_pointer {text}` points at a label
   read by OCR (macOS), and `label` shows on the status card as "Look here: ...".
 - **Sign-in and verification screens are handed to the person, by default.** Before `type`, `set_value`, `fill_form`,
@@ -48,6 +67,18 @@ paused input (`handed_off`) and put its message on the card until `done`.
   page text) that is no wall; `hand_off {done_when: "window_gone" | "text_gone", text, target_app}` ends when that
   window closes or that text leaves it (text: OCR, macOS). The condition must hold on two polls in a row, and a person's
   own pause is never ended by it. Before, only Resume or `hand_off {action: "done"}` ended one.
+- **`ask_person`: questions on the status card, answered there.** The agent asks the person without them switching to
+  the chat app: a question, an optional detail, label and value rows, up to six fields (`text`, `longText`, `number`,
+  `choice`, `checkbox`) and up to four buttons, the shapes of adk-surface `genui` cards (ADK-Rust 3; it replaced
+  adk-ui). The card grows to show it in place of its recent lines, the person answers on it (`answer.json`), and the
+  call returns the button and the values read as their types. It waits up to `timeout_ms` (default 5 minutes) and gives
+  up on a timeout, on Stop, or when another question is still showing; with no card (Linux without
+  `COMPUTER_USE_STATUS_CARD=true`) it says to ask in the conversation. As in genui, a card may not ask for a password, a
+  code or a key (`asks_for_secret`: that is `hand_off`'s), and a button may not read like the card's own controls or a
+  decision (`looks_like_control`). `finish: true` is the end-of-work card, End session or Keep going: End session stops
+  the session by name (`session_finished`, without the emergency latch), lets held keys up, unhides what
+  `prepare_display` hid, stops a watch and releases the display; the card turns green and says the work is done. In
+  every profile, `guide` included. On macOS the card takes the keyboard only while a text field is showing.
 - **`mouse_move` travels a path with no button held.** `path` (2 to 64 points) at about 1 px per ms or over
   `duration_ms`, with `modifiers` and `hold_keys` down for the whole path: a hover with Shift held, a brush cursor
   drawn across a mesh. `coordinate` with `duration_ms` travels there from where the pointer is. A stopped path lets its
@@ -79,29 +110,509 @@ paused input (`handed_off`) and put its message on the card until `done`.
   version against this package's, and a newer checkout build that the platform package shadows (in a checkout, the
   platform package in node_modules resolves first). A key this release knows but the addon refuses is now blamed on the
   addon instead of being listed as valid in the same error.
+- **A read-only Blender bridge (experimental)**, part 3 of
+  [the sculpting plan](docs/reviews/2026-11-22-blender-sculpting-plan.md), option B. `COMPUTER_USE_BLENDER=true`
+  (`blender: true` for a host) lists four tools outside the catalog, as live share's are: `blender_view` (the
+  viewport's place on screen, the view, and world points as screen points and back), `blender_locate` (objects, the
+  surface under a screen point, the nearest surface point, vertex groups' centres) and `blender_measure` (counts, depth
+  on a grid, a fold check, what changed since the last measure) and `blender_state` (below). Results are in screen points, ready for `click` and
+  `mouse_drag`, and labelled untrusted. They talk to an add-on (`libexec/blender-bridge`, run with `--python` or
+  installed) that listens on 127.0.0.1 with a token kept in a file only the user can read, takes six typed commands,
+  and changes nothing: no Python from the wire, no operators, no property writes, which a test checks in its source.
+  It locates and measures; every stroke stays a mouse or pen stroke. Refusals are named (`blender_bridge_not_running`,
+  `blender_bridge_refused`, `blender_bridge_busy`, `no_viewport`, `object_not_found`) and `doctor` gains
+  `blender_bridge` when the option is on. Checked live on Blender 5.3.0 and macOS 26.2 at one pixel per point
+  (projection within 1.5 px of a capture, depth within 0.0002 on a cube, a plain mesh read current in Sculpt Mode);
+  dyntopo and Multires are reported as lagging, not read; Retina, Windows and Linux are not run. See *Asking Blender
+  where things are* in AGENTS.md.
 
+- **Brush work: the stroke tools (opt-in, `COMPUTER_USE_STROKES=true` or `strokes: true`).** From following a sculpting
+  tutorial in Blender ([the plan](docs/reviews/2026-11-22-blender-sculpting-plan.md), [the sphere test](docs/reviews/2026-11-22-sphere-test.md),
+  [the head test](docs/reviews/2026-11-22-head-test.md)): strokes placed by eye took three to six tries each, and the same
+  strokes sized from a measured gain and followed by a measurement landed every time. Three tools, outside every
+  profile's list and byte budget until the group is on (then `desktop` lists 43 tools):
+  - **`mouse_strokes`**: up to 200 strokes in one call, each a path, a curve through points, an arc or a hatch of
+    parallel lines, resampled at an even spacing, with `repeat`, modifiers, held keys and a pen pressure number, list or
+    profile (`taper`, `ramp_up`, `ramp_down`). Everything is checked before anything moves, the target is focused once,
+    and a pause, a stop or the person taking over ends the batch with the button and keys released and
+    `strokes_stopped` saying how many ran. It is a `run_steps` step and is recorded for `export_steps`.
+  - **`measure_capture`** (macOS): a window read into numbers by the capture helper, with no model looking at it.
+    `outline` (the largest shape's box, centre, fitted circle, reach along rays, edges per row), `depth` (grey levels
+    on a grid, mapped through a calibration table), `compare` (the shape against a target image: overlap, and where it
+    falls short or goes beyond) and `change` (what changed since the last look, as separate boxes with their share and
+    strength). Window points, with `screen_origin`, like `read_window_text`.
+  - **`stroke_loop`** (macOS, experimental): stroke, measure, correct, in the server with no model turn inside. Errors
+    come from `measure_capture` (`gaps` along rays, `rows_left` or `rows_right` per row, `depth` on a grid); strokes
+    are `drag` or `dab`, sized from a gain the loop corrects as it measures, aimed at 60% of what is needed; keys and
+    waits can run before each measure and each round of strokes.
+
+  Checked live in Blender 5.3.0 on macOS 26.2 through these tools: a sphere's outline read to 0.1 px of a fitted circle;
+  one Grab stroke reported as two change boxes (the mirror); `stroke_loop` took a sphere to an ellipse in 3 rounds, 14
+  strokes and 3.7 s (99.4% overlap, worst gap 3 points); a dent read through the depth view as 6.38 cm against 6.43 cm
+  in the mesh. Not checked: any app but Blender, pen pressure in the batch, and the loop on a real feature (the head
+  test used scripts, not this tool). The helper's image maths is tested on generated images; Windows and Linux have
+  `mouse_strokes` only.
+- **Fields, not only outlines** (from [the research review](docs/reviews/2026-11-22-agent-sculpting-research.md), R1 to
+  R4; part of the stroke group). An outline can never show a hollow, so `measure_capture` also reads fields:
+  - `normals` decodes a normal-coloured view on a grid into unit vectors, and `surface` reports from it how sharply the
+    surface turns between neighbouring cells (mean, 95th percentile, `roughness`, and `folds` above `fold_degrees`).
+  - `depth` takes `gradient: true`, and counts cells whose grey is outside the calibration table (`clamped`, with a
+    warning) instead of silently clamping them.
+  - `save_as` keeps a depth or normals grid under a name and `against` compares a later one with it: the error per
+    cell, overall, and per named box in `regions`. A reference form shown in the same view becomes a target that way.
+  - `stroke_loop` takes `target_field` (a saved depth grid), a brush `footprint` (the error is covered with footprints,
+    so a wide feature gets strokes side by side), `undo_key` (a round that made the error worse is undone and planned
+    again from what it really did) and `guard` (a second measure, such as `surface` roughness, that ends the loop when
+    it passes a limit). Three rounds that change nothing measured end the loop.
+  - `stroke_loop {smooth}` reads the error at the scale of the brush: each place takes the weighted mean of the
+    errors within that width (window points), so a wide brush corrects the wide part of a miss and leaves the narrow
+    part to a narrower one. Run it wide first, then again without it. In the first anatomical head run a pass at 50
+    points took the face from 2.3 to 1.1 mm rms in 22 strokes and the pass at 28 points from 1.4 to 0.8 mm in 58
+    (`docs/reviews/2026-11-24-anatomical-head.md`).
+  - The blender-sculpt skill gains an anatomical head atlas (`skills/blender-sculpt/scripts/atlas.mjs`): a head as a
+    signed distance function fitted to the NIOSH head-and-face survey's means (Zhuang and Bradtmiller 2005), the
+    calipers and tape that measure it and any sculpt, a scorecard in standard deviations, distance and facing error
+    by part, and its 31 forms listed as primitives a keyboard can type. It is a script in the skill, not a tool.
+
+  Live in Blender 5.3 on a sphere: normals within 0.9 degrees of the true normal on average and 3.1 at worst (709
+  cells, a matcap normal view); one Draw stroke's footprint read as 1.01 cm high against 0.93 cm in the mesh; a dent
+  wider than the brush (0.52 by 0.28 m, 7 cm deep) dug by footprint cover in 42 strokes and 10 s to 1.3 cm at worst and
+  4 mm on average against the mesh, with three rounds undone on the way. On the head test's saved tries the surface
+  measure gave roughness 2.3 for the clean blockout, 5.0 for the try with a hollow, ridged face, and 11.3 for the
+  blockout with a nose and lips: it catches lumps at the outline stage, where nothing should be sharp, and it cannot
+  tell wanted features from unwanted ones, so it is not a pass or fail gate on a finished face. Not done: sculpting to
+  a reference form (the comparison is checked, by region, between two saved heads; no reference mesh was used).
+- **A step's check can say where and how much.** `expect: {changed: true, within: [x, y, w, h]}` requires the change
+  inside that box (window points), `only: true` nowhere else; the step's record carries `change` (boxes, share,
+  strength). With the stroke group on, `expect: {measure, value, below, above}` checks a number read by
+  `measure_capture`, such as `gaps.max` or `target.overlap`. `verify: true` on an input tool now adds `change` to a
+  `changed` result. The boxes need the macOS capture helper.
+- **`click_text {appeared: true}`** (in `run_steps`): only text that appeared since the step before is read, once the
+  window has stopped changing, so the word in a menu that just opened is clicked and not the same word elsewhere (a
+  viewport's own "Plane" label). With no `nth`, a line that is exactly the text now beats a longer line that contains
+  it ("Crease", not "Crease Polish"), and `match: "exact"` accepts a label the app cut short ("Clay St..." for
+  "Clay Strips").
+- **Brush work has its own guidance.** The instructions say to zoom the app's view until a feature spans at least 100
+  pixels before a precise stroke, and `get_tool_guide` answers sculpting and painting tasks with the method: a test
+  stroke measured first, 60% then correct, large brushes for the overall form only, strokes as wide as the feature, a
+  look at the shaded surface at every stage.
 - **`scripts/bench-replay.mjs`**: a task done once by a model through the server and then replayed with `run_steps`,
   with model calls, tool calls, tokens, wall time and success for both. First numbers (macOS 26.2, Claude Opus 5.5):
   Calculator 25.1 s and 10 model calls against a 3.0 s replay; TextEdit 8.3 s against 0.3 s; a Blender replay stopped
   at a check its recording took from an incidental change (`docs/EFFICIENCY.md`).
+- **Pen pressure on Windows and Linux: written, not yet run there.** `mouse_drag {pressure}` was macOS only and refused
+  elsewhere. Windows and Linux have no pressure on a mouse event, so the stroke is drawn by a pen the server makes
+  (`native/src/pen.rs`), behind the same native call as macOS (`mousePenEvent`). The code compiles for
+  `x86_64-pc-windows-msvc` and the Linux targets and its arithmetic is unit-tested; no stroke has been drawn with it on
+  either system, so treat it as untested until one has.
+  - **Windows**: a synthetic pen (`CreateSyntheticPointerDevice(PT_PEN)`, `InjectSyntheticPointerInput`, Windows 10
+    version 1809 and later), pressure 0 to 1024, in physical pixels. The two functions are looked up at run time, so
+    the addon still loads on an older Windows and the call returns `pen_unavailable`. While the tip is down the last
+    frame is repeated every 40 ms between events, because Windows ends an injected contact that is not refreshed.
+  - **Linux**: a virtual tablet through `/dev/uinput` (`ABS_X`, `ABS_Y`, `ABS_PRESSURE`, `BTN_TOOL_PEN`, `BTN_TOUCH`),
+    made on the first stroke and kept for the process, on X11 and Wayland alike. A user who may not open `/dev/uinput`
+    gets `pen_unavailable` with the udev rule that allows it; nothing falls back to a mouse drag, and nothing is
+    changed on the system. On X11 the pointer is read once the pen hovers at the first point, before the tip goes
+    down: if it is not there (Xvfb, XRDP and VNC servers read no kernel devices; a tablet mapped to one monitor) the
+    call returns `pen_misplaced` and nothing is drawn. Wayland gives no program the pointer position, so there the
+    stroke goes ahead unchecked, and which monitor a tablet covers is the compositor's choice.
+  - **What differs from macOS.** The release lifts the pen where it is and takes it out of range, so a stroke ends at
+    the pressure its list ends at (macOS ends at full pressure because its pen cannot leave proximity). The pen has a
+    tip only: `pressure` with `button` `right` or `middle` is refused with `pressure_unsupported`. Under libinput a
+    pressure below a few percent reads as the pen hovering, as with a real pen. Modifiers are held as keys from the
+    press to the release; `hold_keys` and `key_presses` work as for a mouse drag. Stop lifts the pen.
+  - The agent's own stroke is not read as the person taking over: the X11 input monitor leaves the server's tablet
+    out, Mutter's idle clock sets its events aside, and on Windows a pen-promoted mouse event within half a second of
+    an injected frame is the agent's.
+  - `pressure_unsupported`, `pen_unavailable` and `pen_misplaced` are in the refusal table with a hint each. `doctor`'s
+    `native_addon` check expects `mousePenEvent` on every platform.
 
-### Changed
+- **`blender_state` and checked strokes (experimental, with the bridge and the stroke tools).** `blender_state` reads
+  the effective brush (name, size, strength, falloff, stroke method, texture, front faces only), Dyntopo and symmetry,
+  masks, modifiers, transforms, material slots, UV bounds, the paint target and where Blender's areas and Properties
+  tab are on screen, with a `context_id` that hashes the window, view, object and brush. `mouse_strokes
+  {sculpt_check}` makes one stroke against that context: refused before any input when the view, object or brush
+  changed; accepted only when the intended surface moved at least `min_movement` and protected regions moved no more
+  than `protected_tolerance` (both read by the bridge, world units); rolled back with an undo whose result is read
+  again when it fails. `sculpt_context` guards a stroke without measuring it. `stroke_loop {blender_depth}` reads the
+  depth field from the bridge instead of a capture and checks every undo. From
+  [the verified sculpting review](docs/reviews/2026-11-28-verified-sculpting.md): live on macOS, a turned view was
+  refused with no stroke sent, and 1.177 mm of protected movement was rejected and undone. Fixed topology only
+  (Dyntopo is refused); a modifier shown in the viewport, Mirror included, is refused too, by name.
+- **The bundled skills over MCP** (the Skills extension, SEP-2640, SDK 2.4). The nine skills in `skills/` are listed
+  as `skill://<name>/SKILL.md` resources and read through MCP, so a host that supports skills (Claude, Claude Code
+  2.1.331 and later, VS Code Copilot) has them without copying folders. Nothing is added to `tools/list`.
+  `COMPUTER_USE_SKILLS=false` (`skills: false` for a host) turns it off; an embedding host can
+  `await loadBundledSkills()` before creating a server.
+- **`waiting_for_answer`.** While a question is on the status card, actions are refused with it (observation keeps
+  working). A host may move a long `ask_person` to the background and let the agent go on (Claude Code does after
+  two minutes); nothing on the desktop changes until the person answers.
+- **Audit records say who acted:** `principal` and `session` (`COMPUTER_USE_PRINCIPAL_ID`, `COMPUTER_USE_SESSION_ID`,
+  or `principalId` and `sessionId` for a host), an HTTP host's verified principal, and the MCP client's name and
+  version, from the request (2026-07-28) or from `initialize`.
+- **OCR reads again in tiles before it gives up.** When a whole-window read does not find the text, `click_text`
+  reads a large window again in overlapping tiles at full resolution (and `wait_for_text` once, before reporting a
+  timeout), so small text Vision misses in the whole image is found; the reply says `read: "tiles"`. Not with a
+  `region`, and not for small windows.
+- **The run console takes the person's words in any MCP Apps host.** The view sends them with `run_message`, a tool
+  only the view sees (`visibility: ["app"]`) and that needs a key the view gets in its own HTML, so a model still
+  cannot plant a "user" turn. Before, only the bundled console host turned them into the person's turns; elsewhere
+  they were stored as the agent's.
+- **Linux keeps the display awake** while an agent works, through the desktop's inhibitor on the session bus
+  (`org.freedesktop.ScreenSaver`, else GNOME's session manager). Written and compiled; not yet run on Linux.
+- **On macOS 27.3, an action that changed nothing names the per-app grant.** The result carries `possible_cause`:
+  the host may control only the apps the person chose under System & App Protection Override > Choose Apps. Written
+  from Apple's notes; not yet run on 27.3.
+- **`npm run test:blender`** runs the Blender-side tests (`test/blender-*.py`) in a background Blender, and
+  **`scripts/live-v8-mac.mjs`** runs the 8.0 live checks on a Mac (doctor, skills over stdio, the HTTP body limit,
+  scroll direction, glide, replay, the overlay pointer, the sign-in refusal, the card's keyboard, the Blender bridge).
+- **`benchmarks/sculpt`** ships in the package: the paired sculpt trials and their independent judge.
+- `click` and `scroll` take `modifiers`; `click` and `mouse_drag` take `hold_keys`, keys held down through the gesture
+  (Blender's blade while C is held, an annotation while D is held).
+- `mouse_drag` takes `key_presses`, keys pressed mid-drag with the button down (the sequencer's R, S and V while a strip
+  is dragged).
+- `mouse_drag` takes `pressure` on macOS: the drag is a pen, and paint and sculpt tools follow the pressure. It ends at
+  full pressure, because an app keeps the last pressure until a pen leaves proximity, which a synthetic pen cannot do.
+  Elsewhere it was refused with `pressure_unsupported` (8.0 adds a pen on Windows and Linux, written and not yet run
+  there: see above).
+- The numeric keypad on every platform: `numpad0` to `numpad9`, `numpad_decimal`, `numpad_enter`, `numpad_add`,
+  `numpad_subtract`, `numpad_multiply`, `numpad_divide`, `numpad_equals`, with `kp1`, `kp_1`, `numpad.` and similar
+  spellings.
+- **Captures say where the pointer is.** Every `screenshot` and `zoom` reports the pointer in screen points and, when it
+  is inside, in image pixels. `include_pointer: true` draws it: the real cursor on macOS (ScreenCaptureKit, so
+  Blender's crosshair shows as the person sees it), a marked box where the capture path cannot draw a cursor.
+- **A key can stay held across calls.** `hold_key {action: "down"}` presses keys and returns; `{action: "up"}` releases
+  them and `{action: "release"}` releases everything. Held keys come up by themselves after 60 s, on Pause, Stop or
+  take-over, when the session ends, when the process exits, and on the emergency chord. Checked in Blender: Shift held
+  in one call turns a Grab drag in the next into smoothing (0.053 m of movement against 0.165 m unheld). On macOS a
+  modifier held this way, or through `hold_keys`, also marks the pointer events, as a keyboard does.
+- `skills/blender-direct`: Blender 5.3 by mouse, keyboard and OCR, with every feature of the 5.3 release mapped to a
+  route and marked as run end to end or not.
 
-- **macOS permission advice.** On macOS 27.3 and later `doctor` names System & App Protection Override and the apps to
-  choose under Choose Apps (Apple split Device Control and Data Access in 27.3 beta 2); written from Apple's notes, not
-  yet run on 27.3. Every macOS permission fix now also says to remove and re-add a host that is listed and switched on,
-  which is what an update or a re-sign can leave behind (gaps review P0-4). The `accessibility_permission_denied` hint
-  names both grants.
-- Eight tool descriptions (`doctor`, `zoom`, `read_window_text`, `wait_for_text`, `wait_for_stable`, `list_windows`,
-  `get_tool_guide`, `control_status`) are shorter, to keep `desktop` under its 48,000-byte budget with the new parameters.
+The default macOS list grows to 45,448 bytes (`desktop`, budget 48,000) and 84,573 (`full`, budget 88,000).
 
-## v7.8.1 (unreleased)
 
-Driving Blender 5.3 with the mouse and keyboard alone, from [the 2026-11-22 Blender review](docs/reviews/2026-11-22-blender-direct-control.md).
-Every change was checked against Blender 5.3.0 on macOS 26.2, reading the result back from Blender.
+#### From the v8 roadmap (moved into 8.0 on 2026-12-06)
+
+What each was checked against is said with it: "unit" means the tests in `test/` with a fake native module, "live" a run
+on this Mac (macOS 26.2), and "written, not run" code that compiles for a platform no one has run it on yet.
+
+- **`observe`: look the cheapest way that works** (roadmap A1, A2; `desktop`). The window's controls from the
+  accessibility tree, each with a ref (`e12`); for an app that draws its own UI its text by OCR (`t4`); an image only
+  when neither works. `since` returns what changed since an earlier observation. `click`, `type`, `set_value`,
+  `mouse_move`, `scroll` and `drag_and_drop` take `ref` instead of coordinates: the element is found again at use, a
+  moved one where it is now, and a ref that matches nothing is refused as `stale_ref`, never clicked where it was. A
+  ref clicks the part of its control inside the window (live, TextEdit's text area in a long document reached far
+  above the window, and its centre was off screen), and a control scrolled out of the window is not listed. Live in
+  TextEdit.
+- **`drag_and_drop`** (D1; `full`): press, hold, move past the drag threshold slowly, travel, hover over the target,
+  release, so an OS drag session starts and the target takes the drop. Ends are points, refs, `{text}` (OCR) or
+  `{label, role}`. A background (`pid`) drag is refused as `drag_and_drop_session`: a drag session follows the hardware
+  pointer. Unit.
+- **`drop_files`** (D2; macOS, `full`): files dropped on a point as if dragged from Finder, into a Mail compose
+  window, a chat box, an upload area or a folder. `libexec/macos-drag-source.swift` puts a tiny panel (out of
+  captures, never activating) at `from` and starts a drag session carrying the files when it is pressed. Every path
+  is checked against the filesystem roots before it is looked at; a target that takes nothing is `drop_refused`.
+  Live: a file dropped on a Finder window was copied into its folder.
+- **Confirm before acting** (C). `COMPUTER_USE_CONFIRM_LABELS=Send,Buy,Delete` (off until set): a click whose control
+  (read from the accessibility tree at the point) carries a listed label as a whole word waits for the person on the
+  status card, with Confirm, Cancel and "Always for <app>" for the session; with no card, the host's elicitation;
+  with neither, `confirmation_unavailable`. `confirm_action` (`full`) asks the same for any irreversible step. Each
+  answer is audited with the frame's hash. Unit.
+- **Verified task trees** (P; `tree_run`, `tree_status`, `full`; `export_steps {as_tree}`). Named nodes, each a
+  `run_steps` batch with checks; the first run that meets every check verifies each node (a hash of its steps), a replay
+  runs with no model turn and stops at the first node that no longer matches (`tree_mismatch`); a run resumes from its
+  checkpoint; `for_each` repeats a node per value; `approve` asks the person first. Kept owner-only under
+  `~/.computer-use-mcp/trees` (`COMPUTER_USE_TREE_DIR`). Live: a two-node TextEdit tree verified, then replayed.
+- **Background mode** (B1, B2): `COMPUTER_USE_MODE=background` or `set_mode {mode: "background"}` (`desktop`). Nothing
+  is activated, the pointer never moves, no hardware input: accessibility actions run in place (`focus_strategy:
+  none`), and on macOS `click`, `type`, `key`, `scroll` and `click_text` go to the app's process; the clipboard, files
+  and scripts that do not bring an app forward run as they are; anything else is refused as `would_take_over` with the
+  route that would work. A `run_steps` batch with a step that has no route runs nothing. The card says "Agent is
+  working in the background". An operator's `COMPUTER_USE_MODE=background` cannot be left by the agent
+  (`mode_locked`). Live: text typed into TextEdit behind Finder reached it, Finder stayed in front, and a pointer move
+  was refused.
+- **An agent display** (B3): `set_mode {mode: "agent_display", size?}`. On Linux a private Xvfb display (`:99` and up,
+  no TCP) with a window manager when one is installed: while it is on, apps launched from the server open there and
+  captures, window listing and input are that display's; the native input route is XTest whatever the person's session
+  uses (a new `setAgentDisplayInput` in the addon); the person's own input neither pauses the agent nor counts as user
+  activity; the status card stays on the person's display and says "Agent is working on its own display". Leaving the
+  mode closes the display and gives the process the person's environment back. macOS refuses it by name (a display
+  the person cannot see is private API; public APIs only) and so does Windows (a second desktop can run apps, but
+  `SendInput` reaches only the desktop on screen); both point at background mode. Unit, with fake processes; written,
+  not run on Linux.
+- **The desktop handed between agents** (H2, H3). `hand_off {to: "agent", agent?, message}` offers the desktop to another
+  MCP client on this machine through a record beside the session lock (owner-only): this session's actions are then
+  refused as `desktop_handed_off` until it claims it back; `hand_off {action: "claim"}` takes an offered desktop and
+  returns the message; `release` ends it. A desktop a live agent owns cannot be taken; one whose owner exited can. Only
+  local clients take part (`handoff_local_only` for a verified HTTP principal). `control_status` reports the hand-off,
+  the session's name and the session lock's holder. Live: two servers on one lock passed TextEdit between them.
+- **Questions without a card** (H1). Where no status card shows (Linux by default), `ask_person` asks through the host's
+  own form (elicitation: fields as a JSON schema, buttons as a choice) and `hand_off` shows a form whose Accept ends it.
+  Answers say `via: "elicitation"`. Unit.
+- **`record_screen`** (R; macOS, `full`): a window or the display to an H.264 MP4 through ScreenCaptureKit and
+  AVAssetWriter (`libexec/macos-recorder.swift`). The card says "Agent is recording this Mac"; its Pause pauses the
+  recording (the paused span leaves the video), Resume resumes it and the agent cannot lift the person's pause, Stop
+  ends it. A display recording leaves out the credential managers, even one opened while recording; a credential
+  manager's window is refused. Files are owner-only in `~/.computer-use-mcp/recordings` (`COMPUTER_USE_RECORDING_DIR`)
+  and deleted after 7 days (`COMPUTER_USE_RECORDING_RETENTION_DAYS`, 0 keeps them); only files this server named are
+  ever deleted. Stopping returns the file and chapters: the actions taken while recording, at their place in the video,
+  also written as WebVTT beside it. The recorder was run live (display, window, pause and resume, every stop route,
+  exclusion of an app opened mid-recording: 0 leaked frames); through the tool, a 3 s display recording with a 1 s pause
+  cut out and a TextEdit window recording (H.264, with a chapter for the key pressed). Not run on a Retina display or
+  macOS 14 or 15.
+- **`touch`** (T1, T2; Windows and Linux, `full`): up to ten contacts, each a path, or a gesture (tap, swipe with up to
+  five fingers, pinch, rotate), 16 ms frames, every contact lifted on Stop, Pause or cancel. Windows `InjectTouchInput`,
+  Linux a uinput multi-touch screen. `get_app_capabilities` reports `touch: {supported, route}`; macOS has no public
+  route and the tool is not listed there. Unit; written, not run on Windows or Linux.
+- **OCR on Windows** (A4): `read_window_text`, `click_text` and `wait_for_text` are listed on Windows and read through
+  Windows.Media.Ocr (`libexec/windows-ocr.ps1`): the window is captured at full size to an owner-only temporary PNG,
+  read and removed; a region keeps the lines inside it. `wait_for_stable` stays macOS-only. Unit; written, not run on
+  Windows.
+- **`click_menu` and `read_tooltips`** (macOS, `full`): open a self-drawn menu (Blender's Add menu) and click through it
+  by OCR, each label found among what appeared; hover points and read their tooltips (icon-only controls). Unit.
+- **A full doctor** (X). Every check has a `group` (install, permissions, capture, input, accessibility, person
+  control, policy, host), a settings `link` where one exists and `auto_fix` when the fix is safe; `doctor {fix: true}`
+  opens each failing permission's pane once. New checks: whether this account holds the screen (`console_owner`: fast
+  user switching leaves a session whose captures and input reach nothing the person sees; the other account is never
+  named), Secure Input and its pid, the Xcode Command Line Tools, Stage Manager, displays and scale, the Windows
+  integrity level and Remote Desktop session, the Linux session type and a Flatpak or Snap sandbox, and the session
+  (profile, tool count, mode, client, lock holder). `doctor {live: true}` adds a self-test that changes nothing on
+  screen (capture, OCR of it, an accessibility read, the card). `doctor {bundle: true}` writes a redacted report
+  (no titles, values, paths or home folder), owner-only. `computer-use-mcp doctor [--live] [--fix] [--bundle]` runs it
+  from a terminal and says that a terminal's grants are not the host app's. Run live from a terminal: it named the
+  other account holding this Mac's screen. `doctor {live: true}` passed its capture, OCR, accessibility and card
+  checks live.
+- **Password fields are painted out of captures** (21a, macOS): before the helper encodes a window capture or reads it
+  by OCR, the accessibility tree's secure text fields in it (for a display capture, in the window in front) are filled
+  black, so their dots, or a field that shows its secret, never reach a model. A web page's password field is an
+  `AXTextField` with the secure subrole (Safari, found live), so both roles are looked at and only fields marked
+  sensitive are painted. `COMPUTER_USE_MASK_SECRETS=false` turns it off. Live in Safari: the field reads 0 brightness in a
+  capture, 247 with masking off.
+- **Replays without detours** (18a). `export_steps` leaves out an action an undo took back (and the undo), a plain key
+  that changed nothing when it was checked (a shortcut stays: `cmd+c` changes nothing on screen and still matters), and
+  a pointer move followed at once by another; `pruned` lists them and `prune: false` keeps them. Each exported step has
+  `at_ms`, and `run_steps {pace: "recorded"}` keeps the recording's gaps (at most 10 s each), so an app that needed time
+  between two actions gets it again. Unit; live on macOS 2026-12-08: steps recorded 1,500 and 800 ms apart replayed
+  1,500 and 801 ms apart, and 15 and 10 ms apart without `pace`.
+- **The agent's pointer in a recording, when asked** (29): `COMPUTER_USE_POINTER_CAPTURABLE=true` lets screen recordings
+  show the overlay pointer; the agent's own captures still leave it out. Compiles for macOS and Windows. Live on macOS
+  2026-12-08: over a grey page the pointer changed 8.2% of a system capture's pixels with it on and none with it off,
+  and none of the agent's own `zoom` either way.
+- **`type {check: true}`** reads the field back after typing and says whether it holds the text.
+- **`set_target {motion}`**: glide or jump for one target.
+- **`arrange_windows`: a layout in one call** (`ax` and `full`; [spec](docs/specs/v8/arrange-windows.md)). Each entry
+  names a window (`window_id`, or `app` with `title` or `nth`), a display (`main`, `largest`, `smallest`, `built-in`,
+  `external`, `pointer`, `current`, or an id or index) and a place on its work area (`fill`, halves, thirds, two-thirds,
+  quarters, `center`, or `[x, y, w, h]` fractions), an absolute `frame`, or a state (`minimized`, `maximized`,
+  `fullscreen`); `gap` leaves the same margin between neighbours as at the edges, and `focus` brings one window to the
+  front last. Every frame is read back: `verified` (within 2 points), `clamped` (the app kept its own minimum size, and
+  the reply says by how much), `not_found` or `refused`. `save: "desk"` keeps the windows on screen as fractions of
+  their displays (`~/.computer-use-mcp/layouts`, owner-only; `COMPUTER_USE_LAYOUT_DIR`), `apply: "desk"` puts them
+  back on whatever displays are connected (a display that is gone falls back to the main one), `launch_missing: true`
+  opens an app the layout names that is not running, `list` and `delete` manage them, and `undo: true` puts back what
+  the last arrangement moved. `confirm: true` shows the plan on the status card with Apply and Cancel. Every app passes
+  the policy as a call aimed at it would (a blocked app is refused and the rest move), the user-active guard holds, and
+  background mode refuses it as `would_take_over` (listing, saving and deleting still work). `get_tool_guide` sends
+  "side by side", "put Slack on the external display" and "restore my layout" to it. macOS sets frames through
+  accessibility (position, size, position again, so a move onto a smaller display keeps the size) and reads each
+  display's work area from `NSScreen.visibleFrame`; on macOS `maximized` is the work area, not a zoom. Windows uses
+  `SetWindowPos` on the visible frame and `ShowWindow`; it has no full screen another program can ask for, so it
+  maximises and reports `substituted` with the reason. Linux uses wmctrl and xdotool on X11 and XWayland (read back
+  through `_NET_WM_STATE` and `_NET_FRAME_EXTENTS`), Shell.Eval on GNOME where the shell allows it, and floating
+  windows on sway and Hyprland; other Wayland compositors refuse it. `undo` puts back the frames and states the
+  platform read before the change, so a minimised window goes back to the Dock or taskbar. Unit (17 tests against a
+  fake two-display desktop, and 13 for the Linux helpers). Live on macOS 26.2 (2026-12-09, `arrange_windows`, a
+  2560-point ultrawide): TextEdit left half and Safari right half with an 8-point gap, read back and matching the window
+  list; saved, moved, applied again; undone; Safari minimised. The run found that minimising was read back before its
+  animation ended (`substituted`, "normal"); the read now waits for the window to reach the Dock, 1.5 s at most. The
+  Windows and Linux routes compile and have not been run.
+- **`dock`: the Dock, the taskbar, a Linux dock or panel** (`ax` and `full`; [spec](docs/specs/v8/dock-taskbar.md)).
+  `action: "get"` (the default, read-only) returns the position, autohide, size, the pinned apps and what this desktop
+  can change; on macOS also the running apps, their badges and the Dock's frame, from its accessibility tree. `set`
+  takes `autohide`, `position`, `size`, and `magnification` and `show_recents` (macOS) or `alignment` (Windows 11),
+  applies only those given, reads each back (`verified` or `not_held`) and lists what this desktop lacks in
+  `unsupported` with the reason. `pin` and `unpin` take an `app` (a bundle id or name, an `.exe` or shortcut name, a
+  `.desktop` id or name), and `index` places it or moves one already pinned. `undo` puts back the last change. A
+  change passes the policy (a blocked app cannot be pinned), the user-active guard holds it, and background mode
+  refuses it. macOS: settings through System Events (live), or, without Automation for System Events, the Dock's
+  preferences written and the Dock restarted; pins in the Dock's `persistent-apps`, moved in place so a tile keeps its
+  data, then the Dock restarted. Windows: `SHAppBarMessage` for autohide and the edge, `TaskbarAl` and a
+  `WM_SETTINGCHANGE` for alignment, the shell's Unpin verb; pinning is the person's (`dock_unsupported` with a
+  `hand_off`), and position and size are not settable. Linux: GNOME favourites and Ubuntu Dock or Dash to Dock
+  through gsettings, KDE Plasma's panel and task-manager launchers through `evaluateScript`, XFCE's first panel through
+  xfconf-query; other desktops are refused by name. Unit (15 tests: each platform through fake commands, the parsers,
+  and the macOS preference script against a scratch domain). Live on macOS 26.2 (2026-12-09, `dock` in
+  `scripts/live-v8-mac.mjs`): autohide and size set through System Events and read back, undone; TextEdit pinned second,
+  read there, unpinned by undo. The Windows and Linux routes compile and have not been run.
+- **Desktop controls: shortcuts, the trash, the search index, system settings** ([spec](docs/specs/v8/desktop-controls.md)).
+  `filesystem` gains five modes. `shortcut` makes a shortcut to a file, folder, app or `https://` URL, on the Desktop
+  unless `destination` says otherwise: a Finder alias or `.webloc` (macOS), a `.lnk` (an app through
+  `shell:AppsFolder`) or `.url` (Windows), a `.desktop` link or the app's own entry, marked trusted for GNOME (Linux);
+  an existing one is refused without `overwrite`. `trash` moves an item to the trash and says where it went;
+  `restore` puts the last one trashed from a path back (Linux and Windows: any item, from the trash's own record;
+  macOS: what this server trashed, since Finder's Put Back record is private, and `not_in_trash` offers a `hand_off`).
+  `empty_trash` asks the person on the card every time, with the number of items and no "Always", and is refused
+  while filesystem roots are in force. `find` searches Spotlight, Windows Search (`SYSTEMINDEX`) or the desktop's index
+  (localsearch, tracker3, baloosearch, plocate, locate) under `path`, keeps results inside the roots, and when no index
+  answers walks the folder for names, 8 s at most, and says so (`index: "none"` with the reason; Spotlight is off on
+  the Mac this was built on). `find` is a read; the other four are destructive for
+  `COMPUTER_USE_DESTRUCTIVE_REQUIRES_APPROVAL`. `path` is now optional (empty_trash, find).
+  New **`system_settings`** (`windows-admin` and `full`): `get` (the default) reads Wi-Fi, the network, volume, mute,
+  dark mode, the wallpaper, Do Not Disturb, Bluetooth and brightness and lists what this system cannot change and why;
+  `set` applies those given and reads each back (`verified`, `not_held`, `unverified`, `failed`); `undo` puts the last
+  set back. Turning Wi-Fi off asks the person first, then starts a detached process that turns it back on after
+  `restore_after_s` (default 300) even if the server never gets another call; only then is it turned off. `wifi_network`
+  joins only a saved network. `run_shortcut` runs a Shortcuts shortcut with text input and returns its output (macOS),
+  held to `run_script`'s approval rules. KDE Plasma's desktop widgets are listed, added by plugin id and removed.
+  macOS: `networksetup` (the Wi-Fi device looked up), `set volume`, System Events for dark mode, `NSWorkspace` for the
+  wallpaper; Focus, Bluetooth and brightness have no public API and point at a shortcut. Windows: the radios API,
+  `netsh`, Core Audio, the theme registry values and their broadcast, `SystemParametersInfo`, WMI brightness; no API for
+  Do Not Disturb or widgets. Linux: nmcli, wpctl or pactl, gsettings (GNOME), `plasma-apply-*` and plasmanotifyrc
+  (KDE), xfconf-query (XFCE), bluetoothctl, brightnessctl. Background mode lets through the settings that change
+  nothing on screen. Unit (24 tests: each platform through fake commands, the parsers, the policy, background mode,
+  and a macOS alias and `.webloc` in a temporary folder). Live on macOS 26.2 (2026-12-09, `desktop_controls`): the
+  volume set and undone, both read back; a `.webloc` made on the Desktop and deleted; a scratch file trashed and
+  restored; `find` (Spotlight is off on that Mac, so the walk). Two things the live run found, fixed: a wallpaper chosen
+  in System Settings (dynamic or built in, such as Sequoia) reads through NSWorkspace as `DefaultDesktop.heic`, and no
+  public API can choose it again, so changing it now asks the person first and undo leaves it alone (the set did not
+  hold there anyway: `not_held`); and the settings read once gave no answer for 15 s, leaving the volume unread, so the
+  volume and mute now have a second route through AppleScript's `get volume settings`, and the note says why.
+  Also live: `empty_trash` (a scratch file trashed into an empty Trash, the person confirmed on the card, Finder
+  emptied it, the Trash read empty) and Wi-Fi off (the person confirmed, Wi-Fi went off and read back off with the
+  time it comes back; the person turned it on again after 4 s, before the 30 s restore was due, so the restore itself
+  was shown only by the same detached `sh` with a harmless command, which outlived its parent and ran on time; closing
+  the server never stops it). Windows and Linux are not yet run.
+- The confirmation card leaves out "Always" for a once-only action (`once`): emptying the trash, Wi-Fi off.
+- **System keys and system shortcuts on every OS** ([spec](docs/specs/v8/desktop-controls.md#s4-system-keys)). `key`
+  takes the keys a keyboard has beside the typing keys: `volume_up`, `volume_down`, `mute`, `play_pause`, `next_track`,
+  `previous_track`, `media_stop`, `fast_forward`, `rewind`, `brightness_up`, `brightness_down`, `keyboard_light_up`,
+  `keyboard_light_down`, `keyboard_light_toggle`, `eject`, the browser keys (`browser_back` and six more),
+  `launch_mail`, `launch_calculator`, and the PC keys that had no name (`insert`, `printscreen`, `scrolllock`, `pause`,
+  `numlock`, `menu`), with the usual spellings as aliases (`vol_up`, `play`, `prtsc`). macOS posts the sound, media,
+  brightness, light and eject keys as the keyboard does, as system events (`NSEvent` of subtype 8, public AppKit), so
+  brightness can now be stepped on a Mac; Windows sends virtual keys (extended where a keyboard sends E0); Linux sends
+  the evdev keys through XTest, libei or ydotool. A key a platform has no event for is refused as
+  `system_key_unavailable` with what does the job there (brightness on Windows points at `system_settings`, Print
+  Screen on a Mac at the screenshot shortcut). `key` also takes eleven **system shortcuts by name**, the same name on
+  every OS, each pressed as that OS's default key: `spotlight`, `app_switcher`, `show_desktop`, `overview` (Mission
+  Control, Task View, the GNOME overview), `app_launcher` (Start), `notifications`, `screenshot`, `lock_screen`,
+  `task_manager`, `emoji_picker` and `run_dialog`; on Linux the key follows the desktop (GNOME, KDE, XFCE).
+  `lock_screen` runs the system's lock on Windows (`LockWorkStation`; Windows keeps win+l from programs) and Linux
+  (`loginctl lock-session`). A modifier alone is now pressed as a key (`win` opens Start, `super` the overview). A system
+  key focuses nothing; `volume_up`, `volume_down` and `mute` read the volume back (`verified`, or `no_visible_change`
+  with why). Pid delivery, `hold_key` and background mode refuse them. Chords that end or leave the person's session are
+  refused as `key_refused` with a `hand_off`: ctrl+alt+delete (Windows), ctrl+alt+backspace, ctrl+alt+delete and
+  ctrl+alt+F1 to F12 (Linux), cmd+option+shift+q and control or command+option with eject (macOS). Unit (11 tests);
+  the native maps compile for macOS and Windows; Linux is reviewed, not compiled here. Live on macOS 26.2 (2026-12-09,
+  `system_keys`): `volume_up` and `volume_down` read back (0, 6, 0), `brightness_down` and `brightness_up`,
+  `show_desktop` twice (F11), `printscreen` refused with the screenshot shortcut.
+- **The machine on the status card** ([spec](docs/specs/v8/desktop-extras.md#x1-the-machine-on-the-status-card)). The
+  server reads the battery, the home volume's free space, the network, the thermal state and memory pressure every
+  30 s, and while one needs attention the card grows a strip of calm grey chips above Pause and Stop, the icon the
+  only colour (orange, red when critical), the battery drawn to its charge, the disk with a meter of how full, plain
+  words (`Disk 98% full`, `Memory low`) and the detail as a tooltip: a battery at 20% or less on battery, a disk under
+  10 GB free or 90% full, offline or the seconds until Wi-Fi the agent turned off comes back, running hot (macOS),
+  memory low. The agent reads the same in
+  `control_status` (`machine`) and `doctor` (a `machine` line), and the first action after a reading turns critical
+  carries `machine_alert` with what to do, once per kind. `record_screen` refuses to start under 2 GB free
+  (`disk_full`). macOS SF Symbols, Windows Segoe MDL2 glyphs, GTK icon names on Linux.
+- **Opening files and links, and default apps** ([spec](docs/specs/v8/desktop-extras.md#x2-opening-files-and-links-and-default-apps)).
+  `open_application {path, bundle_id?}` opens a file, folder or link in the app named or the default one (`bundle_id`
+  is optional now). Links are limited to web, mail, phone, maps and settings schemes (`COMPUTER_USE_OPEN_SCHEMES` adds
+  more; others are `scheme_refused`), a file that would run code is `would_run_code`, paths pass the filesystem roots,
+  and the app that will open it passes the policy (on macOS the default app is found first). `system_settings
+  {action: "default_app", type, app?}` reads which app opens an extension, UTI, MIME type, scheme, `browser` or `email`
+  and the candidates, and with `app` sets it and reads it back (`undo` puts it back): macOS through `NSWorkspace` (a
+  new browser waits for the system's own confirmation), Linux through `xdg-mime` and `xdg-settings`; Windows reads
+  through `AssocQueryString` and leaves the change to the person (no public API). Without `app` it is a read.
+- **The clipboard beyond text** ([spec](docs/specs/v8/desktop-extras.md#x3-the-clipboard-beyond-text)).
+  `read_clipboard` returns copied files as paths and an image as a PNG (kept 24 h, attached when 4 MB or less);
+  `write_clipboard` takes `image` or `files` as well as `text`, and reads the clipboard back. JXA on macOS, PowerShell
+  `-STA` on Windows, `wl-clipboard` or `xclip` on Linux.
+- **Notifications on every OS** ([spec](docs/specs/v8/desktop-extras.md#x4-notifications)). `notification` (Windows only
+  before) sends on macOS (`display notification`, the banner read back) and Linux (`notify-send`, else the freedesktop
+  service), and on macOS lists the banners and alerts on screen and opens, dismisses or presses a button on one, each
+  checked against the policy by its app. A code in a notification about a code is shown as `••••`. `list` is a read;
+  Windows and Linux refuse it (`notifications_unsupported`: neither lets another app read them).
+- **Menu bar icons and the system tray** ([spec](docs/specs/v8/desktop-extras.md#x5-menu-bar-icons-and-the-system-tray-status_items)).
+  New **`status_items`** (`ax` and `full`): `list` the status icons, `open` one and read its menu, `choose` a path of up
+  to four labels, `close`. macOS through each app's accessibility extras menu bar, Windows through UI Automation on the
+  notification area and its overflow, Linux through StatusNotifierItem and dbusmenu.
+- **Keyboard input source and sound devices** ([spec](docs/specs/v8/desktop-extras.md#x6-keyboard-input-source-and-sound-devices-system_settings)).
+  `system_settings` reads and sets `input_source`, `output_device`, `input_device`, `input_volume` and `input_mute`,
+  with the choices in `options`; a choice that is not an option is `option_not_found` before anything changes. macOS
+  through Text Input Sources and Core Audio, Windows through the foreground window's layout request and Core Audio
+  (the default device is read only there), Linux through GNOME's shell, KDE's keyboard service or `setxkbmap`, and
+  `pactl`. Background mode refuses the input source.
+  Unit for all six (`test/v8.0-desktop-extras.test.mjs`, 23 tests). Live on macOS 26.2 (2026-12-09,
+  `scripts/live-v8-mac.mjs`): the reads (the input source and its options, two output devices, PDF in Preview, Chrome
+  as the browser, 15 status icons, the machine line: disk 98% full, memory low); a notification sent, listed and
+  dismissed; files and an image on the clipboard read back and the person's clipboard restored; a `.command` file and
+  a `vscode://` link refused and a scratch file opened in TextEdit; the Sound icon's panel opened and read; the output
+  moved to the LG display and undone; `.json` moved from Xcode to VS Code and undone; the person confirmed the card's
+  chips on the card. The run found an image write that put nothing on the clipboard and said it had (a 2 x 1 PNG
+  ImageIO would not encode as TIFF): images now go on as their own PNG bytes plus TIFF, and the write fails when
+  neither is there. Windows and Linux are not yet run.
 
 ### Fixed
 
+- **GNOME on Wayland: the window list and activation through Shell.Eval** (found reading the code while building
+  `arrange_windows`; not run on GNOME). GNOME Shell stringifies what an Eval script returns, and the window-list
+  script stringified its own result too, so the list never parsed and always fell back to wmctrl (XWayland windows
+  only). Activation compared the reply with `true` (it is `"true"`) and the full 64-bit Mutter id with a 32-bit one
+  (Wayland ids start above 2^32), so it always said it failed. gdbus's GVariant escapes are now undone in full, so a
+  title with a quote or a backslash no longer breaks the list. Unit.
+- **A call the person cuts short says so by name** (found live, 2026-12-06). When Pause, Stop or a take-over (the
+  person's mouse or keyboard) aborted a call in flight, the reply was the error of the step it happened to be in
+  (`ocr_failed` with code `aborted` for an OCR read inside `drag_and_drop`), so an agent could not tell it should wait.
+  It is now the person's refusal: `taken_over`, `paused_by_user` or `stopped_by_user`.
+- **Confirming on the card no longer cancels what it confirms** (found live, 2026-12-08). With
+  `COMPUTER_USE_CONFIRM_LABELS`, the person's move to the card's Confirm button counted as taking over, which cancelled
+  the click being confirmed, and the reply said the person had declined. While a question is on the card the person's
+  input is now them answering it; the take-over watch starts again from a fresh baseline once it is answered. A
+  confirmation cut short by Pause, Stop or a cancelled call is refused by name (`paused_by_user`, `stopped_by_user`,
+  `aborted`), never as `confirmation_declined`. And when the person's last input was answering the card, the
+  user-active guard lets the confirmed action through instead of refusing it as `user_active`, which would have asked
+  them again. Rerun live on 2026-12-09 (`label_confirmation`): Confirm pressed on the card, the click on Send went through.
+
+- **Security: the MCP SDK's advisories, closed for this server.** `npm audit --omit=dev` reported seven (one critical,
+  four high); it reports none. The SDK moves from 2.0.0 to 2.4.0 (`@modelcontextprotocol/node` 2.1.2) and zod to
+  4.6, which also brings `cross-spawn` 7.1.2 and current `hono`. Two fixes were this server's own: it replaces the
+  SDK's `tools/call` handler, so the SDK's input-size check never ran (GHSA-46jr-4wx8-v453); every call is now refused
+  as `invalid_arguments` past 300,000 array elements and object members (the largest real call, `mouse_strokes`, is
+  about 257,000). And its HTTP wrapper read request bodies before the SDK did, with no limit (GHSA-f897-62hf-6gxq);
+  it now stops at 4 MiB and answers 413, as the SDK's handler and both Node adapters do.
+- **The sign-in check looks at the window being typed into.** It read the focused field of whatever app was in front,
+  so another app in front with a plain text field focused stopped the check before it looked at the target, and the
+  text went into a sign-in page once the target was activated (found by the 8.0 live checks: TextEdit in front, a
+  Safari sign-in page as the target). The focused field now counts only when the target app is the one in front.
+- **A replay goes to the window it was recorded in.** `export_steps` names the recorded window (`target_title`, without
+  a document's edited mark) and `run_steps` aims the whole batch at it; before, the app's largest window was taken, and
+  a person's own larger window of the same app could receive the steps (found live; the frame check refused them).
+- **Checked strokes** (from the 2026-12-06 review): a rolled-back stroke's undo no longer lands in the recording, where
+  a replay would have undone something else; a stroke paused mid-gesture says it had started and what it moved (it
+  said `ran: 0`); a slow start no longer leaves a baseline that blocks checked strokes for two minutes (one untouched
+  for 30 s is taken as abandoned).
+- **`ask_person`'s rules hold against spelling tricks.** A question that asks for a password in its own words is
+  refused when it has a field to type into, whatever the field is called; `passw0rd`, `p@ssword`, `pwd` and
+  `Passwort` are caught; a button that starts like the card's controls ("Stop.", "Stop agent", "Allow!") is refused;
+  two labels that read the same keep separate ids.
+- **`stroke_loop`** keeps its `rounds` when an undo fails, and says `undo_failed` outside Blender (it threw "Blender
+  undo failed" for every loop).
+- **`measure_capture`** checks `COMPUTER_USE_FS_ROOTS` before looking for a target image, so a refusal no longer says
+  whether a file outside the roots exists.
+- **Focus:** while a refocus was pending, strict focus skipped its check that the target window is on screen.
+- **`ask_person` and `hand_off {wait_ms}` no longer lose a slow answer.** A default MCP client gives up on a request
+  after 60 s while the card still shows the question. Both now send a progress notification every 20 s while they wait
+  (`keepAliveMs` for an embedding host), so a client that resets its timeout on progress keeps waiting; the in-process
+  client takes `onProgress` on `callTool` and does that. Seen live: answers after a minute were lost.
+- **The status card gives the keyboard back after a question (macOS).** A question with a field to type in makes the
+  card's panel key. After the answer the panel stayed key, while the frontmost app was still the target, so the next
+  keys went to the card and nowhere else (seen in the fish run, `docs/reviews/2026-11-28-fish-sculpt-run.md`). The
+  card now orders its panel out and back when a question is answered or taken down, which ends its key status, and
+  activates the frontmost app. The server also activates the target on the first input after such a question, even
+  when it is already frontmost.
 - **Modifiers are pressed as keys on macOS.** `key "shift+a"`, a click with a modifier, and a drag with `modifiers`
   set the modifier's flag on the event and never pressed the modifier key. Apps that track modifiers from the key
   events a keyboard sends before the key (Blender, SDL games) saw `shift+a` as `a`, and a shift+middle drag orbited
@@ -122,32 +633,76 @@ Every change was checked against Blender 5.3.0 on macOS 26.2, reading the result
   pointed at the wrong places (a click meant for the directory field made folders). The helper now checks that the
   window filled its capture and otherwise captures the window's screen area alone.
 
-### Added
+### Changed
 
-- `click` and `scroll` take `modifiers`; `click` and `mouse_drag` take `hold_keys`, keys held down through the gesture
-  (Blender's blade while C is held, an annotation while D is held).
-- `mouse_drag` takes `key_presses`, keys pressed mid-drag with the button down (the sequencer's R, S and V while a strip
-  is dragged).
-- `mouse_drag` takes `pressure` on macOS: the drag is a pen, and paint and sculpt tools follow the pressure. It ends at
-  full pressure, because an app keeps the last pressure until a pen leaves proximity, which a synthetic pen cannot do.
-  Elsewhere it is refused with `pressure_unsupported`.
-- The numeric keypad on every platform: `numpad0` to `numpad9`, `numpad_decimal`, `numpad_enter`, `numpad_add`,
-  `numpad_subtract`, `numpad_multiply`, `numpad_divide`, `numpad_equals`, with `kp1`, `kp_1`, `numpad.` and similar
-  spellings.
-- **Captures say where the pointer is.** Every `screenshot` and `zoom` reports the pointer in screen points and, when it
-  is inside, in image pixels. `include_pointer: true` draws it: the real cursor on macOS (ScreenCaptureKit, so
-  Blender's crosshair shows as the person sees it), a marked box where the capture path cannot draw a cursor.
-- **A key can stay held across calls.** `hold_key {action: "down"}` presses keys and returns; `{action: "up"}` releases
-  them and `{action: "release"}` releases everything. Held keys come up by themselves after 60 s, on Pause, Stop or
-  take-over, when the session ends, when the process exits, and on the emergency chord. Checked in Blender: Shift held
-  in one call turns a Grab drag in the next into smoothing (0.053 m of movement against 0.165 m unheld). On macOS a
-  modifier held this way, or through `hold_keys`, also marks the pointer events, as a keyboard does.
-- `skills/blender-direct`: Blender 5.3 by mouse, keyboard and OCR, with every feature of the 5.3 release mapped to a
-  route and marked as run end to end or not.
+- **Request state lives two minutes** (was ten), as in the Rust SDK's rollout: a round trip is answered in seconds, and a
+  shorter life leaves less time to replay a captured state. `COMPUTER_USE_REQUEST_STATE_SECRET_PREVIOUS` verifies (never
+  mints) what the old secret signed during a key rotation.
+- **A missing file read as a resource** is the SDK's `ResourceNotFoundError`, not a generic error.
+- **Shorter shared parameter descriptions** (`target_app`, `target_window_id`, `target_title`, `force`, the OCR region
+  and languages, `match`) make room in the `desktop` budget for `observe`, `set_mode` and the new options.
 
-The default macOS list grows to 45,448 bytes (`desktop`, budget 48,000) and 84,573 (`full`, budget 88,000).
+- **The MCP SDK is 2.4.0.** Tool results and the wire are unchanged; `tasks/get` and cancellation of request id 0
+  work as the SDK now serves them. The server's version comes from `package.json` in one place.
+- **`wait` is never a task.** A host that offers the Tasks extension used to get a task for a `wait` of 2 s or more;
+  a host keeps working on a task (Claude Code does), and the point of `wait` is that the agent does not. `scrape`,
+  `get_ui_tree`, `get_app_dictionary` and `snapshot {use_vision}` still become tasks.
+- **The sculpt research fixture is opt-in and out of the package.** `skills/blender-sculpt/scripts/fixture.py` runs
+  any Python dropped in a folder inside Blender; `launch.sh` loads it only with `SCULPT_FIXTURE=1`, and the npm
+  package leaves it out. The checked runtime uses the read-only bridge alone.
+- **`get_tool_guide`** sends work in an app with its own MCP server (Blender, Unreal) to that server first, and this
+  one only for what it cannot do.
+- **macOS permission advice.** On macOS 27.3 and later `doctor` names System & App Protection Override and the apps to
+  choose under Choose Apps (Apple split Device Control and Data Access in 27.3 beta 2); written from Apple's notes, not
+  yet run on 27.3. Every macOS permission fix now also says to remove and re-add a host that is listed and switched on,
+  which is what an update or a re-sign can leave behind (gaps review P0-4). The `accessibility_permission_denied` hint
+  names both grants.
+- Eight tool descriptions (`doctor`, `zoom`, `read_window_text`, `wait_for_text`, `wait_for_stable`, `list_windows`,
+  `get_tool_guide`, `control_status`) are shorter, to keep `desktop` under its 48,000-byte budget with the new parameters.
+- **`stroke_loop` covers a depth field in rows half a footprint apart.** In Blender 5.3, Draw passes one brush radius
+  apart left grooves (4% of the raise) and half a radius apart left the surface smooth (0.3%)
+  ([brush tests](docs/reviews/2026-11-26-brush-tests.md)). The old cover modelled each pass as a bell as wide as the
+  footprint and so spaced passes about a footprint apart.
+  - **How it works now.** With a dab's `footprint`, the loop reads the error on a lattice `spacing` apart (new on the
+    stroke; default half the footprint, in whole points). It stacks the passes each row needs as layers of long
+    strokes, and works the worst rows first, up to `per_round` × `max_passes` presses a round. It ends with a pass on
+    every other row when less than a layer is left.
+  - **Learning.** The gain is learnt over the whole field as a long stroke's centre-line height. The old cover learnt
+    from the height it aimed for, not the one it measured, and its gain fell to a fifth.
+  - **Stopping.** The loop stops and says why when one pass is more than the error left needs, or when what is left
+    is narrower than the rows.
+  - **Results.** In a simulation of Draw's falloff on a plateau, 0.12% roughness was left, against 1.86% with rows
+    one radius apart and 4.7% to 5.4% for the old cover (960 presses, not finished in 20 rounds, against 100).
+  - **Live in Blender 5.3** on a sphere, a 40 mm plateau with real mouse strokes:
+    - 68 presses in 18 s.
+    - The rms error was 2.0 mm, against 3.1 mm for rows one radius apart.
+    - The middle stayed at 0.2% roughness through four rounds, against 3.8% for the control's first round.
+    - The last half layer (every other row) took the middle from 32.5 to 37.6 mm, and its roughness to 0.67%.
+    - Edges narrower than the brush overshoot at their foot by 12%, as the simulation predicted.
+  - **`pen: true` on a dab with a footprint draws the rows as a pen.** Each place gets the share of a pass it needs,
+    so passes need not be whole and there are no layers or half layers. Measured in Blender 5.3, Draw's height is in
+    proportion to pen pressure from 0.1 to 1 (within 5%). A pressure list along a stroke gives the profile it lists,
+    and the release at full pressure adds nothing.
+  - **Live, the pen against whole passes on the same plateau.** The deep middle came to 39.3 mm (target 40) at 0.27%
+    roughness, against 37.6 mm at 0.67%. The rms error was 1.8 mm against 2.0, and the learnt gain was 4.3 to 4.4 mm,
+    against 4.3 from the formula. It took 103 presses in 34 s against 68 in 18 s; the last 35 worked corners narrower
+    than the brush.
+  - **What changes in the result.** A cover round reports `rows` (and `deferred`, `every_other_row`) instead of
+    `places`, and the result adds `cover: {spacing, layer}`.
+- **`mouse_strokes` keeps a pressure list with the places along a repeated stroke.** Odd passes are drawn back the
+  other way, and the list was spread along the pen's travel, so an uneven profile (a list, `ramp_up`, `ramp_down`) came
+  out mirrored on every other pass.
+- `stroke_loop`'s message when three rounds change nothing now says first that what is left may be narrower than the
+  brush, before the view and the calibration.
+- The blender-direct and computer-use skills say to size a sculpt brush in Scene units for measured work (Brush
+  Settings › Size Unit › Scene). In View units a stroke at twice the zoom rose half as high and half as wide.
+- `notification` is no longer Windows-only (it sends on every OS), and `open_application`'s `bundle_id` is optional
+  when `path` is given. The macOS `full` profile lists 96 tools (94 before the desktop extras) and 108,590 bytes.
+- Release: the six platform packages stage through OIDC like the main one (the stage-only token was revoked after
+  7.7.0, and the step no longer reads its secret); the packed-tarball check runs Node 26 instead of "current", which
+  setup-node resolved to a Node 27 alpha. Python caches under `libexec` are kept out of the package.
 
-## v7.8.0 (unreleased)
+## v7.8.0 (2026-10-26)
 
 Live share, from [the 2026-10-25 live screen-share review](docs/reviews/2026-10-25-live-screen-share.md), tracked in
 [`docs/specs/v7.8/tasks.md`](docs/specs/v7.8/tasks.md).

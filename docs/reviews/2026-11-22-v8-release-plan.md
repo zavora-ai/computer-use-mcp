@@ -1,5 +1,8 @@
 # v8: ship the replay, the guide and the hand-off, then make a training video with them
 
+> **Superseded (2026-12-06).** The rows marked open here were built or moved; 7.8.1 was folded into 8.0.0. See
+> [the review and release path](2026-12-06-v8-review-and-release-path.md) and [`docs/specs/v8/tasks.md`](../specs/v8/tasks.md).
+
 v8 is mostly built. On branch `fix/blender-direct-input`, the 7.8.1 input fixes are committed and three features are
 written and unit-tested but not committed: record and replay (`export_steps`, `expect` and `frame` on `run_steps`),
 guide mode (the `guide` profile, the `guide-me` prompt, `agent_pointer {text, label}`), and a hand-off to the person at

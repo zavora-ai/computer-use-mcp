@@ -99,6 +99,21 @@ test('the address bar of a sign-in page is a plain field: typing a URL there is 
   } finally { await client.close() }
 })
 
+test('another app in front with a plain field focused does not stop the check of the sign-in window being typed into', async () => {
+  // Seen live: TextEdit was in front with its text area focused; the check read that field as "not a wall", stopped,
+  // and "abc" went into a Safari sign-in page once Safari was activated. The focused field counts only for the app in front.
+  const native = fakeNative({ title: 'Sign in', bundleId: 'com.apple.Safari', focused: { role: 'AXTextArea', label: 'Document', sensitive: false } })
+  native.getFrontmostApp = () => ({ bundleId: 'com.apple.TextEdit', displayName: 'TextEdit', pid: 200 })
+  const { client } = await connect(native)
+  try {
+    const result = await client.callTool('type', { text: 'abc', target_window_id: 1 })
+    assert.equal(result.isError, true)
+    assert.equal(payload(result).error, 'sign_in_required')
+    assert.match(payload(result).seen, /titled "Sign in"/)
+    assert.equal(typed(native), 0)
+  } finally { await client.close() }
+})
+
 test('the operator can let the agent sign in (a test account in a recorded tutorial)', async () => {
   const native = fakeNative({ focused: { role: 'AXSecureTextField', label: 'Password', sensitive: true } })
   const { client, control } = await connect(native, { authHandoff: false })
@@ -156,4 +171,20 @@ test('the card shows the request as the person\'s turn', async () => {
   assert.match(swift, /Your turn/)
   assert.match(readFileSync(new URL('../libexec/windows-status-card.ps1', import.meta.url), 'utf8'), /Your turn/)
   assert.match(readFileSync(new URL('../libexec/linux-status-card.py', import.meta.url), 'utf8'), /Your turn/)
+})
+
+test('8.0: type {check} reads the typed text back and says whether it arrived', async () => {
+  const native = fakeNative({ focused: { role: 'AXTextField', label: 'Name', sensitive: false, value: 'Cube.001' } })
+  const { client } = await connect(native)
+  try {
+    native.getFocusedElement = () => ({ role: 'AXTextField', label: 'Name', sensitive: false, value: 'Head' })
+    const arrived = payload(await client.callTool('type', { text: 'Head', target_window_id: 1, check: true }))
+    assert.equal(arrived.effect, 'verified')
+    assert.deepEqual(arrived.check, { found: true, via: 'accessibility', text: 'Head' })
+    native.getFocusedElement = () => ({ role: 'AXTextField', label: 'Name', sensitive: false, value: 'Hed' })
+    const dropped = payload(await client.callTool('type', { text: 'Head', target_window_id: 1, check: true }))
+    assert.equal(dropped.effect, 'no_visible_change')
+    assert.equal(dropped.check.found, false)
+    assert.match(dropped.hint, /not read back/)
+  } finally { await client.close() }
 })

@@ -1,4 +1,5 @@
 import { principalKey } from './authority.js'
+import { SERVER_VERSION } from './version.js'
 import { getToolMeta } from './tool-catalog.js'
 import type { ToolRegistryOptions } from './registry/registry.js'
 import type { TaskStore } from './task-store.js'
@@ -92,8 +93,11 @@ function authenticatedOwner(client: TaskClientIdentity): string | undefined {
   return principalKey(client.authInfo)
 }
 
+/**
+ * Which calls become a task for a client that offers the Tasks extension. 8.0: never `wait`. A host that receives a
+ * task keeps working (Claude Code does), and the point of `wait` is that the agent does not.
+ */
 function shouldCreateTask(tool: string, args: Record<string, unknown>): boolean {
-  if (tool === 'wait') return Number(args.duration ?? 0) >= 2
   if (tool === 'scrape' || tool === 'get_ui_tree' || tool === 'get_app_dictionary') return true
   if (tool === 'snapshot') return args.use_vision === true
   return false
@@ -419,7 +423,7 @@ export class TasksExtensionTransport implements Transport {
             ...result,
             _meta: {
               'io.modelcontextprotocol/serverInfo': {
-                name: 'computer-use', title: 'Computer Use MCP', version: '7.8.0',
+                name: 'computer-use', title: 'Computer Use MCP', version: SERVER_VERSION,
                 description: 'Cross-platform desktop control with policy-aware automation.',
                 websiteUrl: 'https://github.com/zavora-ai/computer-use-mcp',
               },

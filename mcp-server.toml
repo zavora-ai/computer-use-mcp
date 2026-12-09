@@ -1,13 +1,13 @@
 server_id = "computer_use_mcp"
 display_name = "Computer Use"
-version = "7.8.0"
+version = "8.0.0"
 domain = "desktop-automation"
-sdk_version = "2.0.0"
+sdk_version = "2.4.0"
 risk_level = "high"
 writes_allowed = "gated"
 transports = ["stdio", "streamable-http"]
 protocol_versions = ["2025-11-25", "2026-07-28"]
-extensions = ["io.modelcontextprotocol/tasks"]
+extensions = ["io.modelcontextprotocol/tasks", "io.modelcontextprotocol/skills"]
 credentials = []
 governance_gates = ["desktop_approval", "filesystem_roots"]
 environments = ["development", "staging", "production"]
@@ -106,6 +106,27 @@ credential_bindings = []
 [[tools]]
 name = "mouse_drag"
 description = "Mouse Drag"
+risk_class = "internal_write"
+requires_approval = false
+credential_bindings = []
+
+[[tools]]
+name = "mouse_strokes"
+description = "Opt-in (strokes): up to 200 brush strokes in one call, as paths, curves, arcs or hatches, with a pen pressure profile"
+risk_class = "internal_write"
+requires_approval = false
+credential_bindings = []
+
+[[tools]]
+name = "measure_capture"
+description = "Opt-in (strokes): read a window into numbers: a shape's outline, depth from a grey depth view, the shape against a target image, or what changed"
+risk_class = "read_only"
+requires_approval = false
+credential_bindings = []
+
+[[tools]]
+name = "stroke_loop"
+description = "Opt-in (strokes), experimental: stroke, measure and correct in the server until a shape is within tolerance of its target"
 risk_class = "internal_write"
 requires_approval = false
 credential_bindings = []
@@ -260,6 +281,34 @@ credential_bindings = []
 [[tools]]
 name = "resize_window"
 description = "Resize Window"
+risk_class = "internal_write"
+requires_approval = false
+credential_bindings = []
+
+[[tools]]
+name = "arrange_windows"
+description = "Arrange windows across displays, save and apply named layouts"
+risk_class = "internal_write"
+requires_approval = false
+credential_bindings = []
+
+[[tools]]
+name = "dock"
+description = "Read and change the Dock, taskbar or panel: autohide, position, size, pinned apps"
+risk_class = "internal_write"
+requires_approval = false
+credential_bindings = []
+
+[[tools]]
+name = "status_items"
+description = "List the menu bar status icons, system tray or status notifier items; open one and choose an item in its menu"
+risk_class = "internal_write"
+requires_approval = false
+credential_bindings = []
+
+[[tools]]
+name = "system_settings"
+description = "Read and change Wi-Fi, volume, dark mode, wallpaper, input source, sound devices, default apps and other system settings; run a Shortcuts shortcut; KDE widgets"
 risk_class = "internal_write"
 requires_approval = false
 credential_bindings = []
@@ -441,7 +490,7 @@ credential_bindings = []
 
 [[tools]]
 name = "notification"
-description = "Notification"
+description = "Send a notification; on macOS list, open, dismiss or press one"
 risk_class = "external_write"
 requires_approval = true
 credential_bindings = []
@@ -517,6 +566,20 @@ requires_approval = false
 credential_bindings = []
 
 [[tools]]
+name = "click_menu"
+description = "Open a self-drawn menu and click through it by OCR"
+risk_class = "internal_write"
+requires_approval = false
+credential_bindings = []
+
+[[tools]]
+name = "read_tooltips"
+description = "Hover points and read their tooltips by OCR"
+risk_class = "internal_write"
+requires_approval = false
+credential_bindings = []
+
+[[tools]]
 name = "wait_for_window"
 description = "Wait for an app's window to appear or disappear"
 risk_class = "read_only"
@@ -534,6 +597,13 @@ credential_bindings = []
 name = "run_steps"
 description = "Run several actions in one call: every step checked first, the target focused once, stopping at the first failure"
 risk_class = "internal_write"
+requires_approval = false
+credential_bindings = []
+
+[[tools]]
+name = "ask_person"
+description = "Ask the person a question on the desktop status card (buttons or a short form) and return the answer; finish offers to end the session"
+risk_class = "read_only"
 requires_approval = false
 credential_bindings = []
 
@@ -583,5 +653,68 @@ credential_bindings = []
 name = "control_status"
 description = "Whether the person has paused or stopped the agent from the desktop status card"
 risk_class = "read_only"
+requires_approval = false
+credential_bindings = []
+
+[[tools]]
+name = "set_mode"
+description = "Foreground or background mode: no activation, pointer or hardware input"
+risk_class = "read_only"
+requires_approval = false
+credential_bindings = []
+
+[[tools]]
+name = "confirm_action"
+description = "Ask the person to confirm an irreversible step on the status card"
+risk_class = "read_only"
+requires_approval = false
+credential_bindings = []
+
+[[tools]]
+name = "observe"
+description = "A window's controls with refs, or its text, or an image as the last way to look"
+risk_class = "read_only"
+requires_approval = false
+credential_bindings = []
+
+[[tools]]
+name = "drag_and_drop"
+description = "Drag one thing onto another as a person does, so the drop target takes it"
+risk_class = "internal_write"
+requires_approval = false
+credential_bindings = []
+
+[[tools]]
+name = "tree_run"
+description = "Run a verified task tree; a replay stops at the first node that no longer matches"
+risk_class = "internal_write"
+requires_approval = false
+credential_bindings = []
+
+[[tools]]
+name = "tree_status"
+description = "A saved task tree's nodes and its last run"
+risk_class = "read_only"
+requires_approval = false
+credential_bindings = []
+
+[[tools]]
+name = "touch"
+description = "Touch with up to ten fingers (Windows, Linux)"
+risk_class = "internal_write"
+requires_approval = false
+credential_bindings = []
+
+[[tools]]
+name = "record_screen"
+description = "Record a window or the display to a video the person controls from the status card"
+risk_class = "read_only"
+requires_approval = false
+credential_bindings = []
+
+[[tools]]
+name = "drop_files"
+description = "Drop files on a point as if dragged from Finder"
+risk_class = "internal_write"
 requires_approval = false
 credential_bindings = []

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createSession } from '../dist/session.js'
 import { REFUSALS, HINT_MAX, applyContract, classifyError, defaultContract } from '../dist/session/contract.js'
-import { getToolMeta } from '../dist/tool-catalog.js'
+import { callMutates, getToolMeta } from '../dist/tool-catalog.js'
 
 const win = { windowId: 1, pid: 100, bundleId: 'com.example.app', title: 'Doc', bounds: { x: 100, y: 100, width: 800, height: 600 }, isOnScreen: true, isFocused: true, layer: 0 }
 function fakeNative(overrides = {}) {
@@ -95,7 +95,8 @@ test('every refusal in the table has a short hint and only ever suggests a read-
     if (next) {
       const meta = getToolMeta(next.tool)
       assert.ok(meta, `${code}: ${next.tool} exists`)
-      assert.equal(meta.mutates, false, `${code}: ${next.tool} changes nothing`)
+      // 8.0: a read-only mode of a tool that can change things counts (status_items {}, notification {action: "list"}).
+      assert.equal(callMutates(next.tool, next.arguments), false, `${code}: ${next.tool} ${JSON.stringify(next.arguments)} changes nothing`)
     }
   }
 })
@@ -120,4 +121,21 @@ test('read-only successes are left alone, and defaults cover every mutating rout
   assert.equal(defaultContract('key', {}, 'darwin').next_call.tool, 'screenshot', 'no target: a screenshot')
   assert.equal(defaultContract('key', { target_window_id: 1 }, 'darwin').next_call.tool, 'wait_for_stable')
   assert.equal(defaultContract('key', { target_window_id: 1 }, 'win32').next_call.tool, 'screenshot', 'no wait_for_stable off macOS')
+})
+
+test('8.0: on macOS 27.3 an action that changed nothing names the per-app grant as a possible cause', () => {
+  const saved = process.env.COMPUTER_USE_TEST_DARWIN_RELEASE
+  try {
+    const result = { content: [{ type: 'text', text: JSON.stringify({ ok: true }) }], contract: { effect: 'no_visible_change' } }
+    process.env.COMPUTER_USE_TEST_DARWIN_RELEASE = '26.3.0' // macOS 27.3
+    const newer = JSON.parse(applyContract('click', { coordinate: [1, 1], target_app: 'com.apple.Notes' }, result, 'darwin').content[0].text)
+    assert.match(newer.possible_cause, /Choose Apps\. If com\.apple\.Notes is not there/)
+    process.env.COMPUTER_USE_TEST_DARWIN_RELEASE = '25.2.0' // macOS 26.2
+    const older = JSON.parse(applyContract('click', { coordinate: [1, 1], target_app: 'com.apple.Notes' }, result, 'darwin').content[0].text)
+    assert.equal(older.possible_cause, undefined)
+    const changed = JSON.parse(applyContract('click', { coordinate: [1, 1] }, { ...result, contract: { effect: 'changed' } }, 'darwin').content[0].text)
+    assert.equal(changed.possible_cause, undefined)
+  } finally {
+    if (saved === undefined) delete process.env.COMPUTER_USE_TEST_DARWIN_RELEASE; else process.env.COMPUTER_USE_TEST_DARWIN_RELEASE = saved
+  }
 })

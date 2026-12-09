@@ -1,0 +1,5 @@
+{"R":24,"footprint":22.5,"footprint_over_R":0.94,"line_gain":0.012,"dab_gain":0.0067}
+new, rows half a footprint apart  {"rounds":6,"presses":100,"converged":false,"interior_mean":-0.0013,"roughness_pct":0.12,"over":0.0117,"under":0.0155,"gain":0.0141}
+new, rows one radius apart        {"rounds":12,"presses":142,"converged":false,"interior_mean":-0.0096,"roughness_pct":1.86,"over":0.0104,"under":0.0221,"gain":0.0147}
+old greedy, footprint as measured {"rounds":20,"presses":960,"converged":false,"interior_mean":-0.025,"roughness_pct":5.42,"over":0.0016,"under":0.0416,"gain":0.0014}
+old greedy, footprint 1.24 R      {"rounds":20,"presses":960,"converged":false,"interior_mean":-0.0269,"roughness_pct":4.65,"over":0.0016,"under":0.0397,"gain":0.0014}

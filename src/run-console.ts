@@ -70,6 +70,9 @@ function renderCredits(credits: BrandCredit[]): string {
 }
 
 /** Build the console app, named for whichever agent is reporting into it. */
+/** 8.0: replaced, when the view's resource is read, by the run store's composer key (see RunStore.composerToken). */
+export const COMPOSER_MARKER = '__COMPUTER_USE_COMPOSER_KEY__'
+
 export function runConsoleHtml(brand: ConsoleBrand = {}): string {
   const raw = brand.name ?? DEFAULT_BRAND.name
   const name = escapeText(raw)
@@ -525,6 +528,7 @@ function compact(value){
 
 function showError(error){el('state').textContent='error';el('composer-error').style.display='block';el('composer-error').textContent=error.message||String(error)}
 function valueOf(result){if(result.isError)throw Error(result.content?.[0]?.text||'Operation failed');return result.structuredContent||JSON.parse(result.content?.find(c=>c.type==='text')?.text||'{}')}
+const COMPOSER='${COMPOSER_MARKER}';
 async function call(name,args){return valueOf(await rpc('tools/call',{name,arguments:args}))}
 async function refresh(){if(runId)render(await call('run_console',{runId}))}
 
@@ -580,7 +584,9 @@ el('composer').addEventListener('submit',event=>{
   el('composer-error').style.display='none';
   input.disabled=true;el('send').disabled=true;
   const image=attached;
-  call('run_say',{...(runId?{runId}:{}),text,role:'user',...(image?{image}:{})})
+  // 8.0: the person's words go to run_message with the view's composer key (any MCP Apps host); the bundled host
+  // takes the same call and also saves an attached image.
+  call('run_message',{...(runId?{runId}:{}),text,composer:COMPOSER,...(image?{image}:{})})
     .then(run=>{input.value='';clearAttachment();render(run)})
     .catch(showError)
     .finally(()=>{input.disabled=!ready;el('send').disabled=!ready;input.focus()});

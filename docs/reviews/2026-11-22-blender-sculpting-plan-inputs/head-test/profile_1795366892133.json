@@ -1,0 +1,104 @@
+{
+ "seconds": 32.3,
+ "strokes": 41,
+ "calls": 52,
+ "waits": 2,
+ "log": [
+  {
+   "size": 70,
+   "round": 0,
+   "strokes": 10,
+   "adds": 4,
+   "subs": 0,
+   "per_add": 3.5,
+   "per_sub": 4.5,
+   "iou": 0.9712,
+   "max_px": 16,
+   "rms_px": 6.2
+  },
+  {
+   "size": 70,
+   "round": 1,
+   "strokes": 7,
+   "adds": 4,
+   "subs": 0,
+   "per_add": 3.6,
+   "per_sub": 4.5,
+   "iou": 0.9738,
+   "max_px": 18,
+   "rms_px": 4
+  },
+  {
+   "size": 70,
+   "round": 2,
+   "strokes": 4,
+   "adds": 2,
+   "subs": 1,
+   "per_add": 4.9,
+   "per_sub": 6.5,
+   "iou": 0.9726,
+   "max_px": 26,
+   "rms_px": 6.5
+  },
+  {
+   "size": 70,
+   "round": 3,
+   "strokes": 5,
+   "adds": 1,
+   "subs": 2,
+   "per_add": 6.1,
+   "per_sub": 8.9,
+   "iou": 0.9733,
+   "max_px": 19,
+   "rms_px": 5.6
+  },
+  {
+   "size": 70,
+   "round": 4,
+   "strokes": 5,
+   "adds": 3,
+   "subs": 0,
+   "per_add": 3.8,
+   "per_sub": 8.9,
+   "iou": 0.9745,
+   "max_px": 12,
+   "rms_px": 3.7
+  },
+  {
+   "size": 70,
+   "round": 5,
+   "strokes": 3,
+   "adds": 1,
+   "subs": 1,
+   "per_add": 5.2,
+   "per_sub": 7.9,
+   "iou": 0.9738,
+   "max_px": 22,
+   "rms_px": 4.8
+  },
+  {
+   "size": 70,
+   "round": 6,
+   "strokes": 4,
+   "adds": 1,
+   "subs": 1,
+   "per_add": 7.6,
+   "per_sub": 8.2,
+   "iou": 0.9749,
+   "max_px": 20,
+   "rms_px": 4.2
+  },
+  {
+   "size": 70,
+   "round": 7,
+   "strokes": 3,
+   "adds": 2,
+   "subs": 0,
+   "per_add": 5.9,
+   "per_sub": 8.2,
+   "iou": 0.975,
+   "max_px": 17,
+   "rms_px": 3.5
+  }
+ ]
+}

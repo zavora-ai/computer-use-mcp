@@ -66,3 +66,20 @@ test('extracted strict focus returns structured recovery diagnostics when activa
     ['unhideApp', 'app.target'], ['activateApp', 'app.target', 2000],
   ])
 })
+
+test('8.0: refocusNext activates a target that is already frontmost, once, without the user-active guard', async () => {
+  const service = native({ getFrontmostApp: () => ({ bundleId: 'app.target' }), getWindow: () => ({ isOnScreen: true }) })
+  const guarded = []
+  const focus = createFocusController({ native: service, sleep: async () => {}, guard: { check: (...args) => guarded.push(args) } })
+  await focus.ensure({ bundleId: 'app.target', windowId: 7 }, 'strict')
+  assert.deepEqual(service.calls, [], 'a frontmost target is left alone')
+  focus.refocusNext()
+  await focus.ensure({ bundleId: 'app.target' }, 'none')
+  await focus.ensure({}, 'strict')
+  assert.deepEqual(service.calls, [], 'a call with no target or no focus does not use it up')
+  await focus.ensure({ bundleId: 'app.target', windowId: 7 }, 'strict')
+  assert.deepEqual(service.calls, [['activateApp', 'app.target', 2000], ['activateWindow', 7]])
+  await focus.ensure({ bundleId: 'app.target', windowId: 7 }, 'strict')
+  assert.equal(service.calls.length, 2, 'only once')
+  assert.deepEqual(guarded, [], 'activating the app already in front changes nothing the person sees')
+})

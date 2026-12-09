@@ -1,0 +1,12 @@
+Fish sculpt run, 2026-11-28, driver results (fish/out/*.json)
+commands: 845
+server time, minutes: 64.2
+of which waiting on ask_person, minutes: 53.6 (23.6 + 30.0)
+machine time without those waits, minutes: 10.7
+steps and strokes reported ran: 427
+refused or stopped: 3
+  - run_steps stopped at 13: text_not_found Step 14 (click_text) failed: The tool failed; the message says why. Look at the current state before retrying a differen
+  - run_steps refused: invalid_arguments  [{"path":"steps","message":"Too big: expected array to have <=30 items"}]
+  - run_steps stopped at 3: user_active Step 4 (key) failed: The user typed or moved the mouse 4 ms ago; acting now would take the keyboard, pointer or focus from t
+
+From the session transcript: 310 shell calls, 135 captures looked at, 78 read-backs through the fixture (fixture-readbacks.txt).

@@ -116,7 +116,9 @@ function destructive(tool: string, args: Record<string, unknown>): boolean {
   if (tool === 'run_script') return true
   if (tool === 'process_kill') return args.mode === 'kill'
   if (tool === 'registry') return args.mode === 'set' || args.mode === 'delete'
-  if (tool === 'filesystem') return ['write', 'copy', 'move', 'delete'].includes(String(args.mode))
+  if (tool === 'filesystem') return ['write', 'copy', 'move', 'delete', 'shortcut', 'trash', 'restore', 'empty_trash'].includes(String(args.mode))
+  // 8.0: a Shortcuts shortcut can do anything a script can.
+  if (tool === 'system_settings') return args.action === 'run_shortcut'
   return false
 }
 
@@ -198,7 +200,11 @@ export function createLegacyPolicyRuntime(options: {
       }
     }
     const scriptSensitive = scriptScope?.sensitive ?? []
+    // 8.0: a shortcut is held to run_script's rules: it cannot be checked against the app lists either.
+    const shortcutLikeScript = tool === 'system_settings' && args.action === 'run_shortcut'
+      && (policyConfig.requireApprovalFor.includes('run_script') || policyConfig.allowedApps.length > 0)
     const needsApproval = policyConfig.approvalRequiredForAll
+      || shortcutLikeScript
       || policyConfig.requireApprovalFor.includes(tool)
       || (isDestructive && policyConfig.destructiveRequiresApproval)
       || Boolean(targetApp && policyConfig.sensitiveApps.includes(targetApp))
@@ -211,6 +217,7 @@ export function createLegacyPolicyRuntime(options: {
       policyConfig.approvalRequiredForAll ? 'approval_required_for_all'
         : policyConfig.requireApprovalFor.includes(tool) ? `tool_requires_approval:${tool}`
           : isDestructive && policyConfig.destructiveRequiresApproval ? 'destructive_requires_approval'
+            : shortcutLikeScript ? 'shortcut_held_to_run_script_rules'
             : targetApp ? `sensitive_app:${targetApp}`
               : scriptSensitive.length > 0 ? `script_targets_sensitive_app:${scriptSensitive[0]}`
                 : scriptScope?.unverifiable ? 'script_scope_unverifiable'

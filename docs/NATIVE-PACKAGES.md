@@ -146,7 +146,9 @@ stops before anything is staged and says so (before 7.7.0, npm answered only `EN
 
 1. On npmjs.com, create a granular access token with the permission **Read and write (stage only)**, selected for
    the `@zavora-ai` scope, with the shortest expiry that covers the release (1 to 7 days) and without bypassing 2FA.
-   A stage-only token can stage but never publish directly. Add it as the repository secret `NPM_NATIVE_STAGE_TOKEN`.
+   A stage-only token can stage but never publish directly. Add it as the repository secret `NPM_NATIVE_STAGE_TOKEN`,
+   and for this release only set the native staging step's `NODE_AUTH_TOKEN` to `${{ secrets.NPM_NATIVE_STAGE_TOKEN }}`
+   in `.github/workflows/ci.yml` (since 8.0 the step sends `''` and stages through OIDC; put that back in step 5).
 2. Push or re-run the release on `main`. The native step stages the six tarballs with the token, provenance and
    `--access public`; the main package stages through its existing OIDC configuration. npm creates each new name with
    a public placeholder and keeps the real version pending until approval.
@@ -161,7 +163,7 @@ stops before anything is staged and says so (before 7.7.0, npm answered only `EN
    done
    ```
 
-5. Delete the secret and revoke the token. Later runs stage all seven packages through OIDC with `id-token: write`
+5. Set the step's `NODE_AUTH_TOKEN` back to `''`, delete the secret and revoke the token. Later runs stage all seven packages through OIDC with `id-token: write`
    and no npm write token. npm expires a trusted-publisher configuration that has not completed a release within 48
    hours of being created, so stage the next release soon or recreate the configuration.
 

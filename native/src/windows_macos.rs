@@ -272,6 +272,45 @@ fn cg_window_list_raw() -> Option<(CFArrayRef, usize)> {
     }
 }
 
+/// 8.0 (arrange_windows): every app window, the on-screen ones first and then the off-screen ones that have a title
+/// (minimised, or hidden with their app), so a layout can find again a window it minimised. Off-screen windows
+/// without a title are mostly an app's invisible helpers and are left out.
+#[napi]
+pub fn list_windows_all(bundle_id: Option<String>) -> napi::Result<serde_json::Value> {
+    extern "C" {
+        fn CFArrayGetCount(array: CFArrayRef) -> isize;
+        fn CFBooleanGetValue(boolean: RawCFTypeRef) -> u8;
+    }
+    let front_pid = frontmost_pid();
+    let array_ref = unsafe { CGWindowListCopyWindowInfo(K_CG_WINDOW_LIST_OPTION_ALL, K_CG_NULL_WINDOW_ID) };
+    if array_ref.is_null() {
+        return Err(napi::Error::from_reason("CGWindowListCopyWindowInfo returned null"));
+    }
+    let count = unsafe { CFArrayGetCount(array_ref) }.max(0) as usize;
+    let (mut shown, mut hidden) = (Vec::new(), Vec::new());
+    for i in 0..count {
+        let dict = unsafe { cg_array_get_dict(array_ref, i) };
+        let Some(record) = window_record_from_dict(dict, front_pid) else { continue };
+        if let Some(filter) = &bundle_id {
+            if record.get("bundleId").and_then(|v| v.as_str()) != Some(filter.as_str()) {
+                continue;
+            }
+        }
+        // kCGWindowIsOnscreen is a CFBoolean, and absent for a window that is not on screen. (The record's
+        // isOnScreen is the window's alpha, which a minimised window keeps.)
+        let on_screen = unsafe { dict_raw_get(dict, "kCGWindowIsOnscreen") }
+            .is_some_and(|value| unsafe { CFBooleanGetValue(value) } != 0);
+        if on_screen {
+            shown.push(record);
+        } else if record.get("title").and_then(|v| v.as_str()).is_some_and(|t| !t.is_empty()) {
+            hidden.push(record);
+        }
+    }
+    unsafe { CFRelease(array_ref as *const _) };
+    shown.extend(hidden);
+    Ok(serde_json::json!(shown))
+}
+
 /// Get a dictionary ref at index from a CFArray.
 unsafe fn cg_array_get_dict(array: CFArrayRef, index: usize) -> CFDictionaryRef {
     extern "C" {
@@ -760,4 +799,435 @@ pub fn get_window_ax_info(pid: i32) -> napi::Result<serde_json::Value> {
         CFRelease(ax_app as *const _);
     }
     Ok(serde_json::json!(out))
+}
+
+// ---------------------------------------------------------------------------
+// 8.0 (arrange_windows, docs/specs/v8/arrange-windows.md W3): a window's frame and state through accessibility
+// (AXPosition, AXSize, AXMinimized, AXFullScreen), and each display's work area (NSScreen.visibleFrame).
+// ---------------------------------------------------------------------------
+
+const K_CG_WINDOW_LIST_OPTION_ALL: u32 = 0;
+
+extern "C" {
+    fn AXValueCreate(value_type: u32, value_ptr: *const std::ffi::c_void) -> RawCFTypeRef;
+    fn AXUIElementIsAttributeSettable(element: AXUIElementRef, attribute: CFStringRef, settable: *mut bool) -> AXError;
+    fn CGDisplayIsBuiltin(display: u32) -> u32;
+}
+
+struct CgWindowInfo {
+    pid: i32,
+    title: Option<String>,
+    bounds: Option<(f64, f64, f64, f64)>,
+}
+
+/// The owner, title and bounds of a window, minimised windows included (they are off screen).
+fn cg_window_info(window_id: u32) -> Option<CgWindowInfo> {
+    extern "C" {
+        fn CFArrayGetCount(array: CFArrayRef) -> isize;
+    }
+    let array_ref = unsafe { CGWindowListCopyWindowInfo(K_CG_WINDOW_LIST_OPTION_ALL, K_CG_NULL_WINDOW_ID) };
+    if array_ref.is_null() {
+        return None;
+    }
+    let count = unsafe { CFArrayGetCount(array_ref) }.max(0) as usize;
+    let mut found = None;
+    for i in 0..count {
+        let dict = unsafe { cg_array_get_dict(array_ref, i) };
+        if dict_get_i64(dict, "kCGWindowNumber") != Some(window_id as i64) {
+            continue;
+        }
+        let bounds = dict_get_dict(dict, "kCGWindowBounds").map(|b| {
+            (
+                dict_get_f64(b, "X").unwrap_or(0.0),
+                dict_get_f64(b, "Y").unwrap_or(0.0),
+                dict_get_f64(b, "Width").unwrap_or(0.0),
+                dict_get_f64(b, "Height").unwrap_or(0.0),
+            )
+        });
+        found = dict_get_i64(dict, "kCGWindowOwnerPID").map(|pid| CgWindowInfo {
+            pid: pid as i32,
+            title: dict_get_string(dict, "kCGWindowName"),
+            bounds,
+        });
+        break;
+    }
+    unsafe { CFRelease(array_ref as *const _) };
+    found
+}
+
+fn ax_copy(element: AXUIElementRef, attribute: &str) -> Option<RawCFTypeRef> {
+    let key = CFString::new(attribute);
+    let mut value: RawCFTypeRef = std::ptr::null();
+    let err = unsafe { AXUIElementCopyAttributeValue(element, key.as_concrete_TypeRef(), &mut value) };
+    if err == K_AX_ERROR_SUCCESS && !value.is_null() { Some(value) } else { None }
+}
+
+fn ax_frame(element: AXUIElementRef) -> Option<(f64, f64, f64, f64)> {
+    let position = ax_copy(element, "AXPosition")?;
+    let Some(size) = ax_copy(element, "AXSize") else {
+        unsafe { CFRelease(position) };
+        return None;
+    };
+    let mut point = core_graphics::geometry::CGPoint::new(0.0, 0.0);
+    let mut extent = core_graphics::geometry::CGSize::new(0.0, 0.0);
+    // kAXValueCGPointType = 1, kAXValueCGSizeType = 2
+    let ok = unsafe {
+        AXValueGetValue(position, 1, &mut point as *mut _ as *mut std::ffi::c_void)
+            && AXValueGetValue(size, 2, &mut extent as *mut _ as *mut std::ffi::c_void)
+    };
+    unsafe {
+        CFRelease(position);
+        CFRelease(size);
+    }
+    ok.then_some((point.x, point.y, extent.width, extent.height))
+}
+
+fn ax_bool(element: AXUIElementRef, attribute: &str) -> Option<bool> {
+    let value = ax_copy(element, attribute)?;
+    let wrapped: core_foundation::base::CFType = unsafe { TCFType::wrap_under_create_rule(value) };
+    wrapped.downcast::<CFBoolean>().map(bool::from)
+}
+
+fn ax_set(element: AXUIElementRef, attribute: &str, value: RawCFTypeRef) -> AXError {
+    let key = CFString::new(attribute);
+    unsafe { AXUIElementSetAttributeValue(element, key.as_concrete_TypeRef(), value) }
+}
+
+fn ax_set_bool(element: AXUIElementRef, attribute: &str, on: bool) -> AXError {
+    let value = if on { CFBoolean::true_value() } else { CFBoolean::false_value() };
+    ax_set(element, attribute, value.to_void() as RawCFTypeRef)
+}
+
+fn ax_settable(element: AXUIElementRef, attribute: &str) -> bool {
+    let key = CFString::new(attribute);
+    let mut settable = false;
+    let err = unsafe { AXUIElementIsAttributeSettable(element, key.as_concrete_TypeRef(), &mut settable) };
+    err == K_AX_ERROR_SUCCESS && settable
+}
+
+fn ax_set_point(element: AXUIElementRef, x: f64, y: f64) -> AXError {
+    let point = core_graphics::geometry::CGPoint::new(x, y);
+    let value = unsafe { AXValueCreate(1, &point as *const _ as *const std::ffi::c_void) };
+    if value.is_null() {
+        return -25200;
+    }
+    let err = ax_set(element, "AXPosition", value);
+    unsafe { CFRelease(value) };
+    err
+}
+
+fn ax_set_size(element: AXUIElementRef, width: f64, height: f64) -> AXError {
+    let size = core_graphics::geometry::CGSize::new(width, height);
+    let value = unsafe { AXValueCreate(2, &size as *const _ as *const std::ffi::c_void) };
+    if value.is_null() {
+        return -25200;
+    }
+    let err = ax_set(element, "AXSize", value);
+    unsafe { CFRelease(value) };
+    err
+}
+
+/// The accessibility element of a window (retained; release it), matched as `activate_window` matches: its frame
+/// first (two windows of an app can share a title), then its title, then the app's only window.
+fn ax_window_for(app: AXUIElementRef, info: &CgWindowInfo) -> Option<AXUIElementRef> {
+    extern "C" {
+        fn CFArrayGetCount(array: CFArrayRef) -> isize;
+        fn CFArrayGetValueAtIndex(array: CFArrayRef, idx: isize) -> RawCFTypeRef;
+        fn CFRetain(cf: RawCFTypeRef) -> RawCFTypeRef;
+    }
+    let windows = ax_copy(app, "AXWindows")?;
+    let count = unsafe { CFArrayGetCount(windows as CFArrayRef) };
+    let mut by_frame = None;
+    let mut by_title = None;
+    for i in 0..count {
+        let window = unsafe { CFArrayGetValueAtIndex(windows as CFArrayRef, i) } as AXUIElementRef;
+        if window.is_null() {
+            continue;
+        }
+        if by_frame.is_none() {
+            if let (Some((ex, ey, ew, eh)), Some((x, y, w, h))) = (info.bounds, ax_frame(window)) {
+                if (x - ex).abs() < 2.0 && (y - ey).abs() < 2.0 && (w - ew).abs() < 2.0 && (h - eh).abs() < 2.0 {
+                    by_frame = Some(window);
+                }
+            }
+        }
+        if by_title.is_none() {
+            if let Some(expected) = info.title.as_ref().filter(|t| !t.is_empty()) {
+                if let Some(value) = ax_copy(window, "AXTitle") {
+                    let title: CFString = unsafe { TCFType::wrap_under_create_rule(value as CFStringRef) };
+                    if title.to_string() == *expected {
+                        by_title = Some(window);
+                    }
+                }
+            }
+        }
+    }
+    let only = if count == 1 { Some(unsafe { CFArrayGetValueAtIndex(windows as CFArrayRef, 0) } as AXUIElementRef) } else { None };
+    let chosen = by_frame.or(by_title).or(only).filter(|w| !w.is_null());
+    if let Some(window) = chosen {
+        unsafe { CFRetain(window as RawCFTypeRef) };
+    }
+    unsafe { CFRelease(windows) };
+    chosen
+}
+
+/// 8.0 (arrange_windows): set a window's state and frame through accessibility and read them back.
+pub fn set_window_frame(window_id: u32, request: &crate::arrange::WindowFrameRequest) -> napi::Result<serde_json::Value> {
+    extern "C" {
+        fn AXUIElementSetMessagingTimeout(element: AXUIElementRef, timeout: f32) -> AXError;
+    }
+    let reply = |ok: bool, frame: Option<(f64, f64, f64, f64)>, state: Option<&str>, reason: Option<&str>, detail: Option<String>| {
+        serde_json::json!({
+            "windowId": window_id, "ok": ok,
+            "frame": frame.map(|(x, y, w, h)| serde_json::json!({ "x": x, "y": y, "width": w, "height": h })),
+            "state": state, "reason": reason, "detail": detail,
+        })
+    };
+    let Some(info) = cg_window_info(window_id) else {
+        return Ok(reply(false, None, None, Some("window_not_found"), None));
+    };
+    let app = unsafe { AXUIElementCreateApplication(info.pid) };
+    if app.is_null() {
+        return Ok(reply(false, None, None, Some("window_not_found"), None));
+    }
+    // An app that does not answer holds each call at most a second.
+    unsafe { AXUIElementSetMessagingTimeout(app, 1.0) };
+    let Some(window) = ax_window_for(app, &info) else {
+        unsafe { CFRelease(app as *const _) };
+        return Ok(reply(false, info.bounds, None, Some("refused"), Some("The app does not expose this window to accessibility.".into())));
+    };
+    let pause = |ms: u64| std::thread::sleep(std::time::Duration::from_millis(ms));
+    let mut failures: Vec<String> = Vec::new();
+    fn note(failures: &mut Vec<String>, what: &str, err: AXError) {
+        if err != K_AX_ERROR_SUCCESS {
+            failures.push(format!("{what}: accessibility error {err}"));
+        }
+    }
+    // Put the window's frame where the request says (fields left out are kept): position, size, position, since a move
+    // onto a smaller display can clamp the size and a resize can nudge the origin.
+    let place = |failures: &mut Vec<String>| {
+        if request.x.is_none() && request.y.is_none() && request.width.is_none() && request.height.is_none() {
+            return;
+        }
+        let (cx, cy, cw, ch) = ax_frame(window).or(info.bounds).unwrap_or((0.0, 0.0, 0.0, 0.0));
+        let (x, y) = (request.x.unwrap_or(cx), request.y.unwrap_or(cy));
+        let (w, h) = (request.width.unwrap_or(cw), request.height.unwrap_or(ch));
+        let moves = (x - cx).abs() >= 0.5 || (y - cy).abs() >= 0.5;
+        let resizes = (w - cw).abs() >= 0.5 || (h - ch).abs() >= 0.5;
+        let can_move = ax_settable(window, "AXPosition");
+        let can_resize = ax_settable(window, "AXSize");
+        if moves && !can_move {
+            failures.push("The window cannot be moved (AXPosition is not settable).".into());
+        }
+        if resizes && !can_resize {
+            failures.push("The window cannot be resized (AXSize is not settable).".into());
+        }
+        if can_move && (moves || resizes) {
+            note(failures, "AXPosition", ax_set_point(window, x, y));
+        }
+        if can_resize && resizes {
+            note(failures, "AXSize", ax_set_size(window, w, h));
+        }
+        if can_move && (moves || resizes) {
+            note(failures, "AXPosition", ax_set_point(window, x, y));
+        }
+        pause(60);
+    };
+    let unminimise = |failures: &mut Vec<String>| {
+        if ax_bool(window, "AXMinimized") == Some(true) {
+            note(failures, "AXMinimized", ax_set_bool(window, "AXMinimized", false));
+            pause(500);
+        }
+    };
+    let leave_full_screen = |failures: &mut Vec<String>| {
+        if ax_bool(window, "AXFullScreen") == Some(true) {
+            note(failures, "AXFullScreen", ax_set_bool(window, "AXFullScreen", false));
+            pause(900); // leaving full screen animates; a move before it ends is lost
+        }
+    };
+    match request.state.as_deref() {
+        Some("minimized") => {
+            note(&mut failures, "AXMinimized", ax_set_bool(window, "AXMinimized", true));
+            // Minimising animates into the Dock, and AXMinimized reads false until the window is there (found live on
+            // macOS 26.2: Safari minimised, the read straight after said normal). Wait for it, 1.5 s at most.
+            for _ in 0..15 {
+                if ax_bool(window, "AXMinimized") == Some(true) {
+                    break;
+                }
+                pause(100);
+            }
+        }
+        Some("fullscreen") => {
+            unminimise(&mut failures);
+            if ax_bool(window, "AXFullScreen") != Some(true) {
+                // Full screen takes the display the window is on: with a frame, move it there first.
+                place(&mut failures);
+                note(&mut failures, "AXFullScreen", ax_set_bool(window, "AXFullScreen", true));
+                pause(900); // the full-screen animation, so the read-back sees it
+            }
+        }
+        Some(_) => {
+            // normal (and maximized, which the caller sends as the work area's frame on macOS)
+            unminimise(&mut failures);
+            leave_full_screen(&mut failures);
+            place(&mut failures);
+        }
+        // No state: the state is left as it is, and a frame is set if one is given. Nothing at all reads the window back.
+        None => place(&mut failures),
+    }
+    let frame = ax_frame(window);
+    let state = if ax_bool(window, "AXMinimized") == Some(true) {
+        "minimized"
+    } else if ax_bool(window, "AXFullScreen") == Some(true) {
+        "fullscreen"
+    } else {
+        "normal"
+    };
+    unsafe {
+        CFRelease(window as *const _);
+        CFRelease(app as *const _);
+    }
+    let ok = failures.is_empty();
+    Ok(reply(ok, frame, Some(state), if ok { None } else { Some("refused") }, if ok { None } else { Some(failures.join(" ")) }))
+}
+
+/// 8.0 (arrange_windows): each display's bounds and work area (without the menu bar and the Dock), top-left origin
+/// like every other coordinate here.
+pub fn display_work_areas() -> napi::Result<serde_json::Value> {
+    unsafe {
+        let class = Class::get("NSScreen").ok_or_else(|| napi::Error::from_reason("NSScreen is unavailable"))?;
+        let screens: *mut Object = msg_send![class, screens];
+        if screens.is_null() {
+            return Ok(serde_json::json!([]));
+        }
+        let count: usize = msg_send![screens, count];
+        // Cocoa puts the origin at the bottom left of the first screen (the one with the menu bar); flip to top left.
+        let mut primary_height = 0.0;
+        let mut result = Vec::new();
+        for i in 0..count {
+            let screen: *mut Object = msg_send![screens, objectAtIndex: i];
+            let frame: CGRect = msg_send![screen, frame];
+            let visible: CGRect = msg_send![screen, visibleFrame];
+            if i == 0 {
+                primary_height = frame.size.height;
+            }
+            let description: *mut Object = msg_send![screen, deviceDescription];
+            let key = CFString::new("NSScreenNumber");
+            let number: *mut Object = msg_send![description, objectForKey: key.as_concrete_TypeRef() as *mut Object];
+            let display_id: u32 = if number.is_null() { 0 } else { msg_send![number, unsignedIntValue] };
+            let name: *mut Object = msg_send![screen, localizedName];
+            let bounds = CGDisplayBounds(display_id);
+            result.push(serde_json::json!({
+                "displayId": display_id,
+                "x": bounds.origin.x, "y": bounds.origin.y, "width": bounds.size.width, "height": bounds.size.height,
+                "work": {
+                    "x": visible.origin.x,
+                    "y": primary_height - (visible.origin.y + visible.size.height),
+                    "width": visible.size.width,
+                    "height": visible.size.height,
+                },
+                "main": display_id == CGMainDisplayID(),
+                "builtIn": CGDisplayIsBuiltin(display_id) != 0,
+                "name": nsstring_to_string(name),
+            }));
+        }
+        Ok(serde_json::json!(result))
+    }
+}
+
+/// 8.0 (`dock`, docs/specs/v8/dock-taskbar.md K2): the Dock as its accessibility tree shows it. Read-only: the list's
+/// frame on screen and each item's title, kind (`app`, `folder`, `file`, `url`, `minimized_window`, `trash`), whether
+/// its app is running, its badge (an unread count) and its URL. Separators are left out.
+pub fn dock_items() -> napi::Result<serde_json::Value> {
+    extern "C" {
+        fn AXUIElementSetMessagingTimeout(element: AXUIElementRef, timeout: f32) -> AXError;
+        fn CFArrayGetCount(array: CFArrayRef) -> isize;
+        fn CFArrayGetValueAtIndex(array: CFArrayRef, index: isize) -> RawCFTypeRef;
+        fn CFGetTypeID(cf: RawCFTypeRef) -> usize;
+        fn CFURLGetTypeID() -> usize;
+        fn CFURLGetString(url: RawCFTypeRef) -> CFStringRef;
+    }
+    let pid = unsafe {
+        let Some(class) = Class::get("NSRunningApplication") else {
+            return Ok(serde_json::json!({ "running": false, "rect": null, "items": [] }));
+        };
+        let id = CFString::new("com.apple.dock");
+        let apps: *mut Object = msg_send![class, runningApplicationsWithBundleIdentifier: id.as_concrete_TypeRef() as *mut Object];
+        let count: usize = if apps.is_null() { 0 } else { msg_send![apps, count] };
+        if count == 0 {
+            None
+        } else {
+            let app: *mut Object = msg_send![apps, objectAtIndex: 0usize];
+            let pid: i32 = msg_send![app, processIdentifier];
+            (pid > 0).then_some(pid)
+        }
+    };
+    let Some(pid) = pid else {
+        return Ok(serde_json::json!({ "running": false, "rect": null, "items": [] }));
+    };
+    let app = unsafe { AXUIElementCreateApplication(pid) };
+    if app.is_null() {
+        return Ok(serde_json::json!({ "running": true, "rect": null, "items": [] }));
+    }
+    unsafe { AXUIElementSetMessagingTimeout(app, 1.0) };
+    let url_of = |element: AXUIElementRef| -> Option<String> {
+        let value = ax_copy(element, "AXURL")?;
+        let text = unsafe {
+            if CFGetTypeID(value) == CFURLGetTypeID() {
+                let string = CFURLGetString(value);
+                if string.is_null() {
+                    None
+                } else {
+                    let wrapped: CFString = TCFType::wrap_under_get_rule(string);
+                    Some(wrapped.to_string())
+                }
+            } else {
+                None
+            }
+        };
+        unsafe { CFRelease(value) };
+        text
+    };
+    let mut rect = serde_json::Value::Null;
+    let mut items: Vec<serde_json::Value> = Vec::new();
+    if let Some(children) = ax_copy(app, "AXChildren") {
+        let count = unsafe { CFArrayGetCount(children as CFArrayRef) };
+        for index in 0..count {
+            let list = unsafe { CFArrayGetValueAtIndex(children as CFArrayRef, index) } as AXUIElementRef;
+            if ax_string_attr(list, "AXRole").as_deref() != Some("AXList") {
+                continue;
+            }
+            if let Some((x, y, width, height)) = ax_frame(list) {
+                rect = serde_json::json!({ "x": x, "y": y, "width": width, "height": height });
+            }
+            if let Some(entries) = ax_copy(list, "AXChildren") {
+                let total = unsafe { CFArrayGetCount(entries as CFArrayRef) };
+                for at in 0..total {
+                    let item = unsafe { CFArrayGetValueAtIndex(entries as CFArrayRef, at) } as AXUIElementRef;
+                    let kind = match ax_string_attr(item, "AXSubrole").as_deref() {
+                        Some("AXApplicationDockItem") => "app",
+                        Some("AXFolderDockItem") => "folder",
+                        Some("AXDocumentDockItem") => "file",
+                        Some("AXURLDockItem") => "url",
+                        Some("AXMinimizedWindowDockItem") => "minimized_window",
+                        Some("AXTrashDockItem") => "trash",
+                        Some("AXSeparatorDockItem") => continue,
+                        _ => "other",
+                    };
+                    items.push(serde_json::json!({
+                        "title": ax_string_attr(item, "AXTitle"),
+                        "kind": kind,
+                        "running": ax_bool_attr(item, "AXIsApplicationRunning").unwrap_or(false),
+                        "badge": ax_string_attr(item, "AXStatusLabel"),
+                        "url": url_of(item),
+                    }));
+                }
+                unsafe { CFRelease(entries) };
+            }
+            break;
+        }
+        unsafe { CFRelease(children) };
+    }
+    unsafe { CFRelease(app as RawCFTypeRef) };
+    Ok(serde_json::json!({ "running": true, "rect": rect, "items": items }))
 }

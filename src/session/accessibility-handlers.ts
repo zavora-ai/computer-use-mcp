@@ -397,6 +397,7 @@ export async function handleAccessibilityTool(
         bundle_id: bundleId, scriptable: false, suites: [], powershell: true,
         accessible: accessibility.hasControls, accessibility, topLevelCount: windows.length,
         running: Boolean(running), hidden: running?.isHidden ?? false,
+        ...touchSupport(native),
       })
     }
     const pidDelivery = context.pidDelivery ? { pidDelivery: context.pidDelivery(bundleId) ?? null } : {}
@@ -415,8 +416,17 @@ export async function handleAccessibilityTool(
       running: Boolean(running),
       hidden: running?.isHidden ?? false,
       ...pidDelivery,
+      ...touchSupport(native),
     })
   }
 
   return undefined
+}
+
+/** 8.0 (roadmap T2): whether touch can be sent here, and how; an app that takes no touch input sees mouse events. */
+function touchSupport(native: NativeModule): { touch?: { supported: boolean; route: string; reason?: string } } {
+  try {
+    const support = native.touchSupported?.()
+    return support ? { touch: { supported: support.supported, route: support.route, ...(support.reason ? { reason: support.reason } : {}) } } : {}
+  } catch { return {} }
 }

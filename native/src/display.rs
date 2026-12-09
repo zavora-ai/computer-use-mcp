@@ -29,6 +29,19 @@ mod linux {
         })
     }
 
+    /// The whole desktop's size in the coordinates input uses: the X screen, or a Wayland compositor's outputs taken
+    /// together when there is no X display. The pen places its points on it (pen.rs).
+    pub(crate) fn desktop_size() -> Option<(i64, i64)> {
+        let size = match x_screens() {
+            Some(screens) => screens.first().map(|(width, height)| (*width as i64, *height as i64)),
+            None => {
+                let outputs = crate::linux_desktop::outputs().ok()?;
+                crate::linux_desktop::desktop_bounds(&outputs).map(|(width, height, _)| (width, height))
+            }
+        };
+        size.filter(|(width, height)| *width > 0 && *height > 0)
+    }
+
     #[napi]
     pub fn get_display_size(display_id: Option<u32>) -> napi::Result<serde_json::Value> {
         if let Some(screens) = x_screens() {
@@ -229,3 +242,7 @@ mod win {
         Ok(serde_json::json!(enumerate_monitors().iter().map(describe).collect::<Vec<_>>()))
     }
 }
+
+/// 8.0: the desktop the pen places its points on (pen.rs).
+#[cfg(target_os = "linux")]
+pub(crate) use linux::desktop_size;

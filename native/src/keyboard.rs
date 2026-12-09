@@ -103,12 +103,26 @@ mod linux {
             m.insert(".", 60);
             m.insert("/", 61);
             m.insert("`", 49);
-            // 7.8.1: the numeric keypad (X keycodes, evdev KEY_KP* + 8).
+            // 8.0: the numeric keypad (X keycodes, evdev KEY_KP* + 8).
             for (name, code) in [
                 ("numpad0", 90), ("numpad1", 87), ("numpad2", 88), ("numpad3", 89), ("numpad4", 83),
                 ("numpad5", 84), ("numpad6", 85), ("numpad7", 79), ("numpad8", 80), ("numpad9", 81),
                 ("numpad_decimal", 91), ("numpad_multiply", 63), ("numpad_add", 86), ("numpad_divide", 106),
                 ("numpad_subtract", 82), ("numpad_enter", 104), ("numpad_equals", 125),
+            ] {
+                m.insert(name, code);
+            }
+            // 8.0: system keys and the PC keys that had no name (X keycodes, evdev KEY_* + 8). The desktop acts on
+            // them (GNOME, KDE and XFCE bind the sound, media and brightness keys); one without a handler ignores them.
+            for (name, code) in [
+                ("mute", 121), ("volume_down", 122), ("volume_up", 123), ("play_pause", 172), ("next_track", 171),
+                ("previous_track", 173), ("media_stop", 174), ("fast_forward", 216), ("rewind", 176),
+                ("brightness_down", 232), ("brightness_up", 233), ("keyboard_light_toggle", 236),
+                ("keyboard_light_down", 237), ("keyboard_light_up", 238), ("eject", 169), ("browser_back", 166),
+                ("browser_forward", 167), ("browser_refresh", 181), ("browser_stop", 136), ("browser_search", 225),
+                ("browser_favorites", 164), ("browser_home", 180), ("launch_mail", 163), ("launch_calculator", 148),
+                ("insert", 118), ("printscreen", 107), ("scrolllock", 78), ("pause", 127), ("numlock", 77),
+                ("menu", 135),
             ] {
                 m.insert(name, code);
             }
@@ -223,8 +237,13 @@ mod linux {
             }
         }
 
-        let key = main_key
-            .ok_or_else(|| napi::Error::from_reason(format!("Unknown key in combo: {combo}")))?;
+        // 8.0: a modifier alone ("super" opens the overview or the launcher) is pressed as the key itself.
+        let key = match main_key {
+            Some(kc) => kc,
+            None => modifiers
+                .pop()
+                .ok_or_else(|| napi::Error::from_reason(format!("Unknown key in combo: {combo}")))?,
+        };
 
         unsafe {
             use x11::xlib::*;
@@ -416,6 +435,8 @@ mod macos {
             m.insert("forwarddelete", 117);
             m.insert("escape", 53);
             m.insert("esc", 53);
+            // 8.0: kVK_Help, where macOS puts a PC keyboard's Insert key.
+            m.insert("insert", 114);
             m.insert("command", 55);
             m.insert("cmd", 55);
             m.insert("shift", 56);
@@ -503,7 +524,7 @@ mod macos {
             m.insert("`", 50);
             m.insert("grave", 50);
             m.insert("backtick", 50);
-            // 7.8.1: the numeric keypad (kVK_ANSI_Keypad*). Blender binds its views to it (numpad 1/3/7, 0 for the
+            // 8.0: the numeric keypad (kVK_ANSI_Keypad*). Blender binds its views to it (numpad 1/3/7, 0 for the
             // camera, the decimal key to frame the selection), and the main-row digits do something else there.
             for (name, code) in [
                 ("numpad0", 82), ("numpad1", 83), ("numpad2", 84), ("numpad3", 85), ("numpad4", 86),
@@ -522,7 +543,7 @@ mod macos {
         if is_keypad(code) { CGEventFlags::CGEventFlagNumericPad } else { CGEventFlags::CGEventFlagNull }
     }
 
-    /// 7.8.1: modifier keys pressed as keys. A keyboard sends a flagsChanged event for each modifier before the key it
+    /// 8.0: modifier keys pressed as keys. A keyboard sends a flagsChanged event for each modifier before the key it
     /// modifies; macOS posts one when a modifier's key code goes down. Apps that track modifiers from those events
     /// rather than from the flags on a key or mouse event (Blender, SDL games) saw `shift+a` as a plain `a` and a
     /// shift+middle drag as a plain one when only the flags were set. Dropping the guard releases every modifier it
@@ -628,6 +649,71 @@ mod macos {
         }
     }
 
+    /// 8.0: keys macOS reads as NX_SYSDEFINED events rather than key codes (NX_KEYTYPE_* in IOKit's
+    /// hidsystem/ev_keymap.h): sound, brightness, media, the keyboard light and eject.
+    fn system_key_type(name: &str) -> Option<i64> {
+        Some(match name {
+            "volume_up" => 0,
+            "volume_down" => 1,
+            "brightness_up" => 2,
+            "brightness_down" => 3,
+            "mute" => 7,
+            "eject" => 14,
+            "play_pause" => 16,
+            "next_track" => 17,
+            "previous_track" => 18,
+            "fast_forward" => 19,
+            "rewind" => 20,
+            "keyboard_light_up" => 21,
+            "keyboard_light_down" => 22,
+            "keyboard_light_toggle" => 23,
+            _ => return None,
+        })
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct EventPoint {
+        x: f64,
+        y: f64,
+    }
+
+    extern "C" {
+        fn CGEventPost(tap: u32, event: *const std::ffi::c_void);
+    }
+
+    /// Press and release one system key as the keyboard does: an NSSystemDefined event of subtype 8
+    /// (NX_SUBTYPE_AUX_CONTROL_BUTTONS) whose data1 holds the key type in its top 16 bits and the state (0xA down,
+    /// 0xB up) in the next 8, posted at the HID tap. The modifier flags ride along (shift+option with a sound key
+    /// steps a quarter). Public AppKit (`+[NSEvent otherEventWithType:...]`, `-[NSEvent CGEvent]`).
+    fn post_system_key(key_type: i64, flags: u64) -> napi::Result<()> {
+        use objc::runtime::{Class, Object};
+        use objc::{msg_send, sel, sel_impl};
+        let class = Class::get("NSEvent").ok_or_else(|| napi::Error::from_reason("AppKit's NSEvent is not available"))?;
+        objc::rc::autoreleasepool(|| unsafe {
+            for state in [0xa_i64, 0xb_i64] {
+                let event: *mut Object = msg_send![class, otherEventWithType: 14u64
+                    location: EventPoint { x: 0.0, y: 0.0 }
+                    modifierFlags: ((state as u64) << 8) | flags
+                    timestamp: 0.0f64
+                    windowNumber: 0i64
+                    context: std::ptr::null_mut::<Object>()
+                    subtype: 8i16
+                    data1: (key_type << 16) | (state << 8)
+                    data2: -1i64];
+                if event.is_null() {
+                    return Err(napi::Error::from_reason("Could not create the system key event"));
+                }
+                let cg: *const std::ffi::c_void = msg_send![event, CGEvent];
+                if cg.is_null() {
+                    return Err(napi::Error::from_reason("The system key event has no CGEvent"));
+                }
+                CGEventPost(0, cg);
+            }
+            Ok(())
+        })
+    }
+
     fn key_press_impl(combo: &str, repeat: Option<i32>, pid: Option<i32>) -> napi::Result<()> {
         let map = key_code_map();
         crate::activity::ensure_not_emergency_stopped()?;
@@ -638,21 +724,54 @@ mod macos {
 
         let mut modifiers: Vec<(CGKeyCode, CGEventFlags)> = Vec::new();
         let mut main_key: Option<CGKeyCode> = None;
+        let mut system_key: Option<i64> = None;
 
         for part in &parts {
             if let Some(flag) = modifier_flag(part) {
                 if let Some(&code) = map.get(part) {
                     if !modifiers.iter().any(|(held, _)| *held == code) { modifiers.push((code, flag)); }
                 }
+            } else if let Some(key_type) = system_key_type(part) {
+                system_key = Some(key_type);
             } else if let Some(&code) = map.get(part) {
                 main_key = Some(code);
             }
         }
 
+        // 8.0: a system key goes to the system with the modifiers held, never to one process.
+        if let Some(key_type) = system_key {
+            if pid.is_some() {
+                return Err(napi::Error::from_reason("A system key goes to the system, not to one process; send it without pid delivery"));
+            }
+            let guard = ModifierKeys::press(&modifiers, None)?;
+            let flags = guard.flags().bits();
+            for i in 0..repeat {
+                crate::activity::ensure_not_emergency_stopped()?;
+                post_system_key(key_type, flags)?;
+                if i < repeat - 1 {
+                    std::thread::sleep(std::time::Duration::from_millis(40));
+                }
+            }
+            drop(guard);
+            return Ok(());
+        }
+
+        // 8.0: modifiers alone ("cmd", "ctrl+alt") are pressed and released as keys: down in order, up in reverse.
+        if main_key.is_none() && !modifiers.is_empty() {
+            for i in 0..repeat {
+                crate::activity::ensure_not_emergency_stopped()?;
+                drop(ModifierKeys::press(&modifiers, pid)?);
+                if i < repeat - 1 {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+            return Ok(());
+        }
+
         let code = main_key
             .ok_or_else(|| napi::Error::from_reason(format!("Unknown key in combo: {combo}")))?;
 
-        // 7.8.1: each modifier goes down as its own key before the main key and comes up after it, as on a keyboard
+        // 8.0: each modifier goes down as its own key before the main key and comes up after it, as on a keyboard
         // (flags alone left Blender seeing `shift+a` as `a`). 7.7.0 (C3) still holds: the chord's last event, the final
         // modifier's key-up, carries no flags, so nothing stays latched in the window server.
         let guard = ModifierKeys::press(&modifiers, pid)?;
@@ -1014,7 +1133,7 @@ mod macos {
         keys.iter().fold(CGEventFlags::CGEventFlagNull, |flags, (_, flag)| flags | *flag)
     }
 
-    /// 7.8.1: the flags of modifiers held across calls by `key_down`, for pointer events to carry, as a keyboard does.
+    /// 8.0: the flags of modifiers held across calls by `key_down`, for pointer events to carry, as a keyboard does.
     pub(crate) fn held_modifier_flags() -> CGEventFlags {
         held_flags(&held())
     }
@@ -1159,7 +1278,7 @@ mod win {
             m.insert(".", VK_OEM_PERIOD);
             m.insert("/", VK_OEM_2);
             m.insert("`", VK_OEM_3);
-            // 7.8.1: the numeric keypad (VK_NUMPAD0-9 and the operator keys). The keypad Enter is VK_RETURN, as Windows
+            // 8.0: the numeric keypad (VK_NUMPAD0-9 and the operator keys). The keypad Enter is VK_RETURN, as Windows
             // reports it without the extended flag; VK_OEM_NEC_EQUAL is the keypad equals where a keyboard has one.
             for (i, name) in ["numpad0", "numpad1", "numpad2", "numpad3", "numpad4", "numpad5", "numpad6", "numpad7",
                 "numpad8", "numpad9"].into_iter().enumerate()
@@ -1173,8 +1292,27 @@ mod win {
             m.insert("numpad_subtract", VK_SUBTRACT);
             m.insert("numpad_enter", VK_RETURN);
             m.insert("numpad_equals", VIRTUAL_KEY(0x92));
+            // 8.0: system keys (sound, media, browser, launch) and the PC keys that had no name. Windows has no
+            // virtual key for brightness, the keyboard light, eject, fast-forward or rewind; the server refuses those
+            // by name before they get here.
+            for (name, vk) in [
+                ("mute", 0xAD), ("volume_down", 0xAE), ("volume_up", 0xAF), ("next_track", 0xB0),
+                ("previous_track", 0xB1), ("media_stop", 0xB2), ("play_pause", 0xB3), ("launch_mail", 0xB4),
+                ("launch_calculator", 0xB7), ("browser_back", 0xA6), ("browser_forward", 0xA7),
+                ("browser_refresh", 0xA8), ("browser_stop", 0xA9), ("browser_search", 0xAA),
+                ("browser_favorites", 0xAB), ("browser_home", 0xAC), ("printscreen", 0x2C), ("scrolllock", 0x91),
+                ("pause", 0x13), ("insert", 0x2D), ("numlock", 0x90), ("menu", 0x5D),
+            ] {
+                m.insert(name, VIRTUAL_KEY(vk));
+            }
             m
         })
+    }
+
+    /// 8.0: the added keys a keyboard sends with the E0 prefix (the media, browser and launch keys, Print Screen,
+    /// Insert, Num Lock and the menu key). The shell's media-key handler acts on them only with the extended flag.
+    fn is_extended(vk: VIRTUAL_KEY) -> bool {
+        matches!(vk.0, 0xA6..=0xB7 | 0x5D | 0x2C | 0x2D | 0x90)
     }
 
     fn is_modifier(vk: VIRTUAL_KEY) -> bool {
@@ -1204,13 +1342,15 @@ mod win {
     }
 
     fn key_input(vk: VIRTUAL_KEY, down: bool) -> INPUT {
+        let state = if down { KEYBD_EVENT_FLAGS(0) } else { KEYEVENTF_KEYUP };
+        let extended = if is_extended(vk) { KEYEVENTF_EXTENDEDKEY.0 } else { 0 };
         INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
                 ki: KEYBDINPUT {
                     wVk: vk,
                     wScan: 0,
-                    dwFlags: if down { KEYBD_EVENT_FLAGS(0) } else { KEYEVENTF_KEYUP },
+                    dwFlags: KEYBD_EVENT_FLAGS(state.0 | extended),
                     time: 0,
                     dwExtraInfo: 0,
                 },
@@ -1239,8 +1379,13 @@ mod win {
             }
         }
 
-        let key = main_key
-            .ok_or_else(|| napi::Error::from_reason(format!("Unknown key in combo: {combo}")))?;
+        // 8.0: a modifier alone ("win" opens Start) is pressed as the key itself.
+        let key = match main_key {
+            Some(vk) => vk,
+            None => modifiers
+                .pop()
+                .ok_or_else(|| napi::Error::from_reason(format!("Unknown key in combo: {combo}")))?,
+        };
 
         for i in 0..repeat {
             crate::activity::ensure_not_emergency_stopped()?;
@@ -1408,7 +1553,14 @@ pub(crate) fn release_agent_held_keys() {
 #[cfg(target_os = "windows")]
 pub(crate) use win::send_inputs;
 
-/// 7.8.1 (macOS): modifier keys pressed as keys around a pointer gesture (see `ModifierKeys`).
+/// 8.0: the modifiers of a pen stroke go down at its press and come up at its release (pen.rs). They are recorded as
+/// held keys, so the emergency latch releases them.
+#[cfg(target_os = "windows")]
+pub(crate) use win::{key_down, key_up};
+#[cfg(target_os = "linux")]
+pub(crate) use linux::{key_down, key_up};
+
+/// 8.0 (macOS): modifier keys pressed as keys around a pointer gesture (see `ModifierKeys`).
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{held_modifier_flags, hold_modifier_keys, release_modifier_keys, with_modifier_keys};
 

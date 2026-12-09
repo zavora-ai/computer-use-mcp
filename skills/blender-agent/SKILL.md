@@ -147,7 +147,7 @@ seconds of the person's own input (`user_active`). `delivery: "pid"` posts keys 
 the process without activating it, but apps differ in what they accept and
 `get_app_capabilities` reports what has worked for Blender. Blender routes hotkeys
 to the editor under the pointer, so prefer Python through the blender server over
-hotkeys. When you do press them, modifiers reach Blender since 7.8.1 (before, `shift+a` arrived as `a` on macOS).
+hotkeys. When you do press them, modifiers reach Blender since 8.0 (before, `shift+a` arrived as `a` on macOS).
 Do not pass `force: true` unless the user asked for that action.
 
 ## Order of work

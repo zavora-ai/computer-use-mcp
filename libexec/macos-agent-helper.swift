@@ -34,7 +34,7 @@ import ScreenCaptureKit
 import UniformTypeIdentifiers
 import Vision
 
-let helperVersion = "7.8.0"
+let helperVersion = "8.0.0"
 
 struct HelperError: Error {
     let code: String
@@ -54,7 +54,7 @@ func option(_ name: String, in args: [String]) -> String? {
 
 func flag(_ name: String, in args: [String]) -> Bool { args.contains(name) }
 
-/// 7.8.1: `capture --cursor` draws the pointer into this capture (ScreenCaptureKit's own cursor, as the person sees it).
+/// 8.0: `capture --cursor` draws the pointer into this capture (ScreenCaptureKit's own cursor, as the person sees it).
 var captureShowsCursor = false
 
 func frameDict(_ rect: CGRect) -> [String: Double] {
@@ -143,7 +143,7 @@ func captureWindow(id: UInt32, width: Int?, scale userScale: Double?, minPixelSc
     config.ignoreShadowsSingleWindow = true
     config.captureResolution = .best
     let image = try await withSckTimeout(10, "capture the window") { try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) }
-    // 7.8.1: for some secondary windows ScreenCaptureKit draws another surface into the buffer. Blender's file browser
+    // 8.0: for some secondary windows ScreenCaptureKit draws another surface into the buffer. Blender's file browser
     // (a 1060x632 window) came back as its 1280x922 main window shrunk to fit, so every box and click mapped from it
     // landed somewhere else. A window fills its buffer up to its rounded corners; a letterboxed one leaves an edge
     // transparent. Then capture the screen area of that window alone, which maps exactly by construction.
@@ -164,7 +164,7 @@ func captureWindow(id: UInt32, width: Int?, scale userScale: Double?, minPixelSc
     return WindowImage(image: image, scale: Double(image.width) / max(1, Double(rect.width)), frame: window.frame)
 }
 
-/// 7.8.1: is an edge's midpoint fully transparent? A captured window is opaque there (only its corners are rounded off);
+/// 8.0: is an edge's midpoint fully transparent? A captured window is opaque there (only its corners are rounded off);
 /// ScreenCaptureKit's scale-to-fit leaves a transparent margin when the surface it drew is not the window's shape.
 func isLetterboxed(_ image: CGImage) -> Bool {
     let width = image.width, height = image.height
@@ -253,6 +253,35 @@ func captureWindowChecked(id: UInt32, width: Int?, scale: Double?, minPixelScale
         return try await captureWindow(id: id, width: width, scale: scale, minPixelScale: minPixelScale)
     }
     throw HelperError(code: "sck_unavailable", message: "SCScreenshotManager needs macOS 14 or later")
+}
+
+/// 8.0 (roadmap 21a): `--mask x,y,w,h;...` in screen points: rectangles painted black before anything is encoded or
+/// read, so a password field's dots (or a field that shows its secret) never leave the helper.
+func parseMask(_ text: String?) -> [CGRect] {
+    guard let text, !text.isEmpty else { return [] }
+    return text.split(separator: ";").compactMap { part in
+        let n = part.split(separator: ",").compactMap { Double($0) }
+        return n.count == 4 && n[2] > 0 && n[3] > 0 ? CGRect(x: n[0], y: n[1], width: n[2], height: n[3]) : nil
+    }
+}
+
+func masked(_ captured: WindowImage, _ rects: [CGRect]) -> WindowImage {
+    guard !rects.isEmpty else { return captured }
+    let image = captured.image
+    let width = image.width, height = image.height
+    guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return captured }
+    context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    context.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+    let s = captured.scale
+    for rect in rects {
+        // Screen points to image pixels; CoreGraphics draws from the bottom-left.
+        let x = (rect.minX - captured.frame.minX) * s, y = (rect.minY - captured.frame.minY) * s
+        let pixels = CGRect(x: x - 2, y: Double(height) - (y + rect.height * s) - 2, width: rect.width * s + 4, height: rect.height * s + 4)
+        context.fill(pixels)
+    }
+    guard let out = context.makeImage() else { return captured }
+    return WindowImage(image: out, scale: captured.scale, frame: captured.frame)
 }
 
 func encode(_ image: CGImage, to path: String, format: String, quality: Double) throws -> Data {
@@ -345,6 +374,10 @@ final class Thumbnails: @unchecked Sendable {
         last[key] = value
         return previous
     }
+    func peek(_ key: String) -> (width: Int, height: Int, pixels: [UInt8])? {
+        lock.lock(); defer { lock.unlock() }
+        return last[key]
+    }
 }
 let thumbnails = Thumbnails()
 
@@ -380,11 +413,325 @@ func difference(_ before: (width: Int, height: Int, pixels: [UInt8]), _ after: (
     }
     guard count > 0 else { return ["changed": false, "area": 0.0] }
     let w = Double(after.width), h = Double(after.height)
+    // 8.0: where it changed, as separate boxes (cells of 8 thumbnail pixels joined when they touch), and how strongly
+    // (mean grey change over the changed pixels, 0-1). A stroke on the nose and a tooltip in a corner are two boxes.
+    let cell = 8
+    let cols = (after.width + cell - 1) / cell, rows = (after.height + cell - 1) / cell
+    var cells = [Int](repeating: 0, count: cols * rows)
+    var total = 0
+    for y in 0..<after.height {
+        for x in 0..<after.width {
+            let index = y * after.width + x
+            let delta = abs(Int(before.pixels[index]) - Int(after.pixels[index]))
+            if delta > 12 { cells[(y / cell) * cols + x / cell] += 1; total += delta }
+        }
+    }
+    var seen = [Bool](repeating: false, count: cols * rows)
+    var boxes: [(count: Int, x0: Int, y0: Int, x1: Int, y1: Int)] = []
+    for start in 0..<(cols * rows) where cells[start] > 0 && !seen[start] {
+        var stack = [start]; seen[start] = true
+        var box = (count: 0, x0: cols, y0: rows, x1: -1, y1: -1)
+        while let current = stack.popLast() {
+            let cx = current % cols, cy = current / cols
+            box.count += cells[current]
+            box.x0 = min(box.x0, cx); box.x1 = max(box.x1, cx); box.y0 = min(box.y0, cy); box.y1 = max(box.y1, cy)
+            for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1), (-1, 1), (1, -1)] {
+                let nx = cx + dx, ny = cy + dy
+                guard nx >= 0, ny >= 0, nx < cols, ny < rows else { continue }
+                let next = ny * cols + nx
+                if cells[next] > 0 && !seen[next] { seen[next] = true; stack.append(next) }
+            }
+        }
+        boxes.append(box)
+    }
+    boxes.sort { $0.count > $1.count }
+    let listed: [[String: Double]] = boxes.prefix(6).map { box in
+        let x = Double(box.x0 * cell) / w, y = Double(box.y0 * cell) / h
+        return ["x": x, "y": y, "width": min(1 - x, Double((box.x1 - box.x0 + 1) * cell) / w), "height": min(1 - y, Double((box.y1 - box.y0 + 1) * cell) / h),
+                "area": (Double(box.count) / (w * h) * 10_000).rounded() / 10_000]
+    }
     return [
         "changed": true,
         "area": (Double(count) / (w * h) * 10_000).rounded() / 10_000,
         "dirty": ["x": Double(minX) / w, "y": Double(minY) / h, "width": Double(maxX - minX + 1) / w, "height": Double(maxY - minY + 1) / h],
+        "boxes": listed,
+        "strength": (Double(total) / Double(count) / 255 * 1000).rounded() / 1000,
     ]
+}
+
+// MARK: - measure (8.0)
+
+/// The whole image as 8-bit grey.
+func greyPixels(_ image: CGImage) -> (width: Int, height: Int, pixels: [UInt8])? {
+    let width = image.width, height = image.height
+    var pixels = [UInt8](repeating: 0, count: width * height)
+    let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+        guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                                      bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+        context.interpolationQuality = .none
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return true
+    }
+    return drawn ? (width, height, pixels) : nil
+}
+
+/// The whole image as 8-bit RGBA (sRGB), for views that carry data in colour (a normal view).
+func rgbaPixels(_ image: CGImage) -> (width: Int, height: Int, pixels: [UInt8])? {
+    let width = image.width, height = image.height
+    var pixels = [UInt8](repeating: 0, count: width * height * 4)
+    let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+        context.interpolationQuality = .none
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return true
+    }
+    return drawn ? (width, height, pixels) : nil
+}
+
+/// The largest connected shape brighter (or, with `dark`, darker) than the threshold, as a mask.
+func largestShape(_ grey: (width: Int, height: Int, pixels: [UInt8]), threshold: Int, dark: Bool) -> (mask: [Bool], area: Int) {
+    let w = grey.width, h = grey.height
+    var label = [Int32](repeating: 0, count: w * h)
+    var best: Int32 = 0, bestArea = 0, next: Int32 = 0
+    var stack: [Int] = []
+    let inside: (Int) -> Bool = { dark ? Int(grey.pixels[$0]) < threshold : Int(grey.pixels[$0]) > threshold }
+    for start in 0..<(w * h) where label[start] == 0 && inside(start) {
+        next += 1
+        var area = 0
+        stack.removeAll(keepingCapacity: true); stack.append(start); label[start] = next
+        while let current = stack.popLast() {
+            area += 1
+            let x = current % w, y = current / w
+            if x > 0 { let n = current - 1; if label[n] == 0 && inside(n) { label[n] = next; stack.append(n) } }
+            if x < w - 1 { let n = current + 1; if label[n] == 0 && inside(n) { label[n] = next; stack.append(n) } }
+            if y > 0 { let n = current - w; if label[n] == 0 && inside(n) { label[n] = next; stack.append(n) } }
+            if y < h - 1 { let n = current + w; if label[n] == 0 && inside(n) { label[n] = next; stack.append(n) } }
+        }
+        if area > bestArea { bestArea = area; best = next }
+    }
+    var mask = [Bool](repeating: false, count: w * h)
+    if best != 0 { for index in 0..<(w * h) where label[index] == best { mask[index] = true } }
+    return (mask, bestArea)
+}
+
+/// Per row of a mask: the first and last column inside it, or nil.
+func rowEdges(_ mask: [Bool], width: Int, height: Int) -> [(left: Int, right: Int)?] {
+    var rows = [(left: Int, right: Int)?](repeating: nil, count: height)
+    for y in 0..<height {
+        var left = -1, right = -1
+        let base = y * width
+        for x in 0..<width where mask[base + x] { if left < 0 { left = x }; right = x }
+        if left >= 0 { rows[y] = (left, right) }
+    }
+    return rows
+}
+
+/// How far a mask reaches along a ray from a point (pixels), tolerating a 12 pixel gap.
+func reach(_ mask: [Bool], width: Int, height: Int, from origin: (x: Double, y: Double), angle: Double) -> Double {
+    let dx = cos(angle), dy = -sin(angle)
+    var r = 0.0, last = 0.0
+    while true {
+        let x = Int((origin.x + dx * r).rounded()), y = Int((origin.y + dy * r).rounded())
+        if x < 0 || y < 0 || x >= width || y >= height { break }
+        if mask[y * width + x] { last = r } else if r - last > 12 { break }
+        r += 0.5
+    }
+    return (last * 10).rounded() / 10
+}
+
+/// A least-squares circle through points, refitted on the nearest 60% so a bump on a round shape does not pull it.
+func fitCircle(_ points: [(x: Double, y: Double)]) -> (cx: Double, cy: Double, r: Double, residual: Double)? {
+    func fit(_ p: [(x: Double, y: Double)]) -> (Double, Double, Double)? {
+        guard p.count >= 8 else { return nil }
+        // Solve [2x 2y 1] [cx cy c]' = x^2 + y^2 by the normal equations.
+        var a = [[Double]](repeating: [Double](repeating: 0, count: 3), count: 3), b = [Double](repeating: 0, count: 3)
+        for q in p {
+            let row = [2 * q.x, 2 * q.y, 1.0], rhs = q.x * q.x + q.y * q.y
+            for i in 0..<3 { b[i] += row[i] * rhs; for j in 0..<3 { a[i][j] += row[i] * row[j] } }
+        }
+        for i in 0..<3 {
+            var pivot = i
+            for k in (i + 1)..<3 where abs(a[k][i]) > abs(a[pivot][i]) { pivot = k }
+            if abs(a[pivot][i]) < 1e-9 { return nil }
+            a.swapAt(i, pivot); b.swapAt(i, pivot)
+            for k in (i + 1)..<3 {
+                let f = a[k][i] / a[i][i]
+                b[k] -= f * b[i]
+                for j in i..<3 { a[k][j] -= f * a[i][j] }
+            }
+        }
+        var x = [Double](repeating: 0, count: 3)
+        for i in stride(from: 2, through: 0, by: -1) {
+            var sum = b[i]
+            for j in (i + 1)..<3 { sum -= a[i][j] * x[j] }
+            x[i] = sum / a[i][i]
+        }
+        let radius = (x[2] + x[0] * x[0] + x[1] * x[1]).squareRoot()
+        return radius.isFinite ? (x[0], x[1], radius) : nil
+    }
+    guard var current = fit(points) else { return nil }
+    var residual = 0.0
+    for _ in 0..<3 {
+        let cx = current.0, cy = current.1, radius = current.2
+        let distances: [Double] = points.map { point in
+            let dx: Double = point.x - cx, dy: Double = point.y - cy
+            let distance: Double = (dx * dx + dy * dy).squareRoot()
+            return abs(distance - radius)
+        }
+        let sorted = distances.sorted()
+        let cut = max(1.0, sorted[Int(Double(sorted.count - 1) * 0.6)])
+        let kept = zip(points, distances).filter { $0.1 <= cut }.map { $0.0 }
+        residual = sorted[Int(Double(sorted.count - 1) * 0.6)]
+        guard let refit = fit(kept) else { break }
+        current = refit
+    }
+    return (current.0, current.1, current.2, residual)
+}
+
+func round2(_ value: Double) -> Double { (value * 100).rounded() / 100 }
+
+/// `measure`: read an image into numbers. Everything is in pixels of the measured image (after --region).
+func measure(_ image: CGImage, args: [String]) throws -> [String: Any] {
+    guard let grey = greyPixels(image) else { throw HelperError(code: "measure_failed", message: "the image could not be read") }
+    let w = grey.width, h = grey.height
+    let mode = option("--mode", in: args) ?? "outline"
+    let threshold = min(254, max(1, Int(option("--threshold", in: args) ?? "127") ?? 127))
+    let dark = flag("--dark", in: args)
+    var reply: [String: Any] = ["mode": mode, "width": w, "height": h]
+    func numbers(_ name: String, _ count: Int) throws -> [Double]? {
+        guard let text = option(name, in: args) else { return nil }
+        let parts = text.split(separator: ",").compactMap { Double($0) }
+        guard parts.count == count else { throw usage("\(name) expects \(count) numbers") }
+        return parts
+    }
+    if mode == "grid" {
+        guard let g = try numbers("--grid", 5), g[4] >= 1 else { throw usage("grid needs --grid x0,y0,x1,y1,step") }
+        let half = max(0, (Int(option("--mean", in: args) ?? "3") ?? 3) / 2)
+        if flag("--rgb", in: args) {
+            // 8.0 (R1): colour on the grid, for a view whose colour is data (normals as RGB).
+            guard let colour = rgbaPixels(image) else { throw HelperError(code: "measure_failed", message: "the image could not be read") }
+            var rows: [[[Double]]] = []
+            var y = g[1]
+            while y <= g[3] + 1e-9 {
+                var row: [[Double]] = []
+                var x = g[0]
+                while x <= g[2] + 1e-9 {
+                    var sum = [0, 0, 0], n = 0
+                    for yy in (Int(y) - half)...(Int(y) + half) where yy >= 0 && yy < h {
+                        for xx in (Int(x) - half)...(Int(x) + half) where xx >= 0 && xx < w {
+                            let base = (yy * w + xx) * 4
+                            sum[0] += Int(colour.pixels[base]); sum[1] += Int(colour.pixels[base + 1]); sum[2] += Int(colour.pixels[base + 2]); n += 1
+                        }
+                    }
+                    row.append(n > 0 ? sum.map { (Double($0) / Double(n) * 10).rounded() / 10 } : [-1, -1, -1])
+                    x += g[4]
+                }
+                rows.append(row)
+                y += g[4]
+                if rows.count * (rows.first?.count ?? 1) > 40_000 { throw usage("the grid has more than 40,000 points") }
+            }
+            reply["grid"] = ["x0": g[0], "y0": g[1], "step": g[4], "cols": rows.first?.count ?? 0, "rows": rows.count]
+            reply["colours"] = rows
+            return reply
+        }
+        var values: [[Double]] = []
+        var y = g[1]
+        while y <= g[3] + 1e-9 {
+            var row: [Double] = []
+            var x = g[0]
+            while x <= g[2] + 1e-9 {
+                var sum = 0, n = 0
+                for yy in (Int(y) - half)...(Int(y) + half) where yy >= 0 && yy < h {
+                    for xx in (Int(x) - half)...(Int(x) + half) where xx >= 0 && xx < w { sum += Int(grey.pixels[yy * w + xx]); n += 1 }
+                }
+                row.append(n > 0 ? (Double(sum) / Double(n) * 10).rounded() / 10 : -1)
+                x += g[4]
+            }
+            values.append(row)
+            y += g[4]
+            if values.count * (values.first?.count ?? 1) > 40_000 { throw usage("the grid has more than 40,000 points") }
+        }
+        reply["grid"] = ["x0": g[0], "y0": g[1], "step": g[4], "cols": values.first?.count ?? 0, "rows": values.count]
+        reply["values"] = values
+        return reply
+    }
+    let shape = largestShape(grey, threshold: threshold, dark: dark)
+    guard shape.area > 0 else { reply["shape"] = NSNull(); return reply }
+    let edges = rowEdges(shape.mask, width: w, height: h)
+    var minX = w, maxX = -1, minY = h, maxY = -1, sumX = 0.0, sumY = 0.0
+    for y in 0..<h { if let e = edges[y] { minX = min(minX, e.left); maxX = max(maxX, e.right); minY = min(minY, y); maxY = y } }
+    for index in 0..<(w * h) where shape.mask[index] { sumX += Double(index % w); sumY += Double(index / w) }
+    let centroid = (x: sumX / Double(shape.area), y: sumY / Double(shape.area))
+    // Sub-pixel edges: the anti-aliased pixel just outside says how far the edge reaches into it.
+    func soft(_ y: Int, _ e: (left: Int, right: Int)) -> (Double, Double) {
+        let base = y * w
+        let outsideLeft = e.left > 0 ? Double(grey.pixels[base + e.left - 1]) / 255 : 0
+        let outsideRight = e.right + 1 < w ? Double(grey.pixels[base + e.right + 1]) / 255 : 0
+        return dark ? (Double(e.left) - (1 - outsideLeft), Double(e.right) + 1 + (1 - outsideRight))
+                    : (Double(e.left) - outsideLeft, Double(e.right) + 1 + outsideRight)
+    }
+    var info: [String: Any] = [
+        "area": shape.area, "bbox": [minX, minY, maxX - minX + 1, maxY - minY + 1],
+        "centroid": [round2(centroid.x), round2(centroid.y)],
+    ]
+    var edgePoints: [(x: Double, y: Double)] = []
+    for y in minY...maxY { if let e = edges[y] { let s = soft(y, e); edgePoints.append((s.0, Double(y))); edgePoints.append((s.1, Double(y))) } }
+    if let circle = fitCircle(edgePoints) {
+        info["circle"] = ["cx": round2(circle.cx), "cy": round2(circle.cy), "r": round2(circle.r), "residual": round2(circle.residual)]
+    }
+    reply["shape"] = info
+    let origin = try numbers("--origin", 2).map { (x: $0[0], y: $0[1]) } ?? centroid
+    let rayCount = min(720, max(0, Int(option("--rays", in: args) ?? "0") ?? 0))
+    let rowStep = max(0, Int(option("--rows", in: args) ?? "0") ?? 0)
+    if rayCount > 0 {
+        reply["origin"] = [round2(origin.x), round2(origin.y)]
+        reply["rays"] = (0..<rayCount).map { reach(shape.mask, width: w, height: h, from: origin, angle: 2 * Double.pi * Double($0) / Double(rayCount)) }
+    }
+    if mode == "compare" {
+        guard let targetPath = option("--target", in: args), let place = try numbers("--place", 3), place[0] > 0 else {
+            throw usage("compare needs --target <image> and --place scale,tx,ty")
+        }
+        guard let target = greyPixels(try loadImage(targetPath)) else { throw HelperError(code: "measure_failed", message: "the target image could not be read") }
+        // Nearest-neighbour placement of the target into this image: target pixel (u, v) lands at (a*u + tx, a*v + ty).
+        var placed = [Bool](repeating: false, count: w * h)
+        var targetArea = 0, both = 0, either = 0
+        for y in 0..<h {
+            let v = Int(((Double(y) - place[2]) / place[0]).rounded())
+            guard v >= 0, v < target.height else { continue }
+            for x in 0..<w {
+                let u = Int(((Double(x) - place[1]) / place[0]).rounded())
+                if u >= 0, u < target.width, target.pixels[v * target.width + u] > 127 { placed[y * w + x] = true }
+            }
+        }
+        for index in 0..<(w * h) {
+            let a = shape.mask[index], b = placed[index]
+            if b { targetArea += 1 }
+            if a && b { both += 1 }
+            if a || b { either += 1 }
+        }
+        reply["target"] = ["area": targetArea, "missing": targetArea - both, "extra": shape.area - both,
+                           "overlap": either > 0 ? (Double(both) / Double(either) * 10_000).rounded() / 10_000 : 0]
+        if rayCount > 0 {
+            reply["target_rays"] = (0..<rayCount).map { reach(placed, width: w, height: h, from: origin, angle: 2 * Double.pi * Double($0) / Double(rayCount)) }
+        }
+        if rowStep > 0 {
+            let targetEdges = rowEdges(placed, width: w, height: h)
+            var rows: [[Double]] = []
+            for y in stride(from: 0, to: h, by: rowStep) {
+                if let e = edges[y], let t = targetEdges[y] { let s = soft(y, e); rows.append([Double(y), round2(s.0), round2(s.1), Double(t.left), Double(t.right + 1)]) }
+            }
+            reply["rows"] = rows
+        }
+    } else if rowStep > 0 {
+        var rows: [[Double]] = []
+        for y in stride(from: minY, through: maxY, by: rowStep) { if let e = edges[y] { let s = soft(y, e); rows.append([Double(y), round2(s.0), round2(s.1)]) } }
+        reply["rows"] = rows
+    }
+    return reply
 }
 
 // MARK: - commands
@@ -393,7 +740,7 @@ func usage(_ message: String) -> HelperError { HelperError(code: "usage", messag
 
 /// One command, as a reply object. Errors are thrown; `main` and `serve` turn them into {"error": ...}.
 func runCommand(_ args: [String]) async throws -> [String: Any] {
-    guard let command = args.first else { throw usage("capture | ocr | serve | version") }
+    guard let command = args.first else { throw usage("capture | ocr | measure | serve | version") }
     switch command {
     case "version":
         var sck = false
@@ -425,13 +772,24 @@ func runCommand(_ args: [String]) async throws -> [String: Any] {
         } else {
             throw usage("capture needs --window <id> or --display <id|main>")
         }
+        captured = masked(captured, parseMask(option("--mask", in: args)))
         if let region { captured = try crop(captured, to: region) }
         // 7.8: --diff compares this capture with the previous one of the same source (the live watcher); with
         // --skip-unchanged an unchanged capture is not encoded at all.
         var diff: [String: Any]?
         if flag("--diff", in: args), let small = thumbnail(captured.image) {
             let key = option("--diff-key", in: args) ?? (source.map { "\($0.key):\($0.value)" }.joined() + (region.map { ":\($0)" } ?? ""))
-            diff = thumbnails.swap(key, small).map { difference($0, small) } ?? ["changed": true, "area": 1.0, "first": true]
+            // 8.0: --diff-hold compares with the stored capture and keeps it, so several looks after one "before" all
+            // say what changed since then (a step's check polls until the change shows).
+            if flag("--diff-hold", in: args), let held = thumbnails.peek(key) { diff = difference(held, small) }
+            else { diff = thumbnails.swap(key, small).map { difference($0, small) } ?? ["changed": true, "area": 1.0, "first": true] }
+        }
+        if let diff, flag("--diff-only", in: args) {
+            // 8.0: the comparison alone; nothing is encoded or written.
+            var reply: [String: Any] = ["diff": diff, "width": captured.image.width, "height": captured.image.height,
+                                        "scale": captured.scale, "frame": frameDict(captured.frame)]
+            reply.merge(source) { first, _ in first }
+            return reply
         }
         if let diff, diff["changed"] as? Bool == false, flag("--skip-unchanged", in: args) {
             var reply: [String: Any] = ["unchanged": true, "diff": diff, "width": captured.image.width, "height": captured.image.height,
@@ -456,7 +814,7 @@ func runCommand(_ args: [String]) async throws -> [String: Any] {
         var result: [String: Any] = [:]
         let image: CGImage
         if let idText = option("--window", in: args), let id = UInt32(idText) {
-            let captured = try await captureWindowChecked(id: id, width: nil, scale: nil, minPixelScale: 2)
+            let captured = masked(try await captureWindowChecked(id: id, width: nil, scale: nil, minPixelScale: 2), parseMask(option("--mask", in: args)))
             image = captured.image
             if let points = region {
                 let s = captured.scale
@@ -475,8 +833,50 @@ func runCommand(_ args: [String]) async throws -> [String: Any] {
         result["height"] = image.height
         result["ocrMs"] = Int(Date().timeIntervalSince(started) * 1000)
         return result
+    case "measure":
+        // 8.0: read a window, a display or an image file into numbers: the largest shape's outline, grey levels on a
+        // grid, or the shape against a target image. No model looks at anything.
+        var region = try parseRegion(option("--region", in: args))
+        var result: [String: Any] = [:]
+        var image: CGImage
+        if let idText = option("--window", in: args), let id = UInt32(idText) {
+            let captured = try await captureWindowChecked(id: id, width: nil, scale: nil, minPixelScale: 1)
+            image = captured.image
+            if let points = region {
+                let s = captured.scale
+                region = CGRect(x: points.minX * s, y: points.minY * s, width: points.width * s, height: points.height * s)
+            }
+            result["scale"] = captured.scale
+            result["frame"] = frameDict(captured.frame)
+        } else if let displayText = option("--display", in: args) {
+            let id: CGDirectDisplayID? = displayText == "main" ? nil : CGDirectDisplayID(displayText)
+            let captured = try await captureDisplayChecked(id: id, width: nil, overlayPids: [])
+            image = captured.image
+            if let points = region {
+                let s = captured.scale
+                region = CGRect(x: points.minX * s, y: points.minY * s, width: points.width * s, height: points.height * s)
+            }
+            result["scale"] = captured.scale
+            result["frame"] = frameDict(captured.frame)
+        } else if let path = option("--image", in: args) {
+            image = try loadImage(path)
+            result["scale"] = 1.0
+        } else {
+            throw usage("measure needs --window <id>, --display <id|main> or --image <file>")
+        }
+        if let region {
+            let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+            let cut = region.integral.intersection(bounds)
+            guard !cut.isEmpty, let cropped = image.cropping(to: cut) else { throw usage("the region is outside the image") }
+            image = cropped
+            result["offset"] = [Int(cut.minX), Int(cut.minY)]
+        }
+        let started = Date()
+        result.merge(try measure(image, args: args)) { first, _ in first }
+        result["measureMs"] = Int(Date().timeIntervalSince(started) * 1000)
+        return result
     default:
-        throw usage("unknown command \(command); expected capture | ocr | serve | version")
+        throw usage("unknown command \(command); expected capture | ocr | measure | serve | version")
     }
 }
 

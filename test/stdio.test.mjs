@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { TOOL_CATALOG } from '../dist/tool-catalog.js'
@@ -86,11 +87,12 @@ test('activate_window schema includes window_id and timeout_ms parameters', asyn
 
 // ── Server version is 7.5.0 ─────────────────────────────────────────────────
 
-test('server reports version 7.5.0', async () => {
+test('server reports the package version', async () => {
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
   await withClient(async (client) => {
     const info = client.getServerVersion()
     assert.ok(info, 'server version info should be available after connect')
-    assert.equal(info.version, '7.8.0', 'server version should be 7.8.0')
+    assert.equal(info.version, version, `server version should be ${version} (package.json)`)
     assert.equal(info.name, 'computer-use', 'server name should be computer-use')
   })
 })

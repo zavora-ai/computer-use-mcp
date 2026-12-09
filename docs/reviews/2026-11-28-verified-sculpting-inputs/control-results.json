@@ -1,0 +1,337 @@
+{
+  "stale-view": [
+    {
+      "tool": "mouse_strokes",
+      "result": {
+        "error": "sculpt_context_changed",
+        "ran": 0
+      }
+    }
+  ],
+  "required-movement-rejection": [
+    {
+      "tool": "mouse_strokes",
+      "result": {
+        "error": "sculpt_check_failed",
+        "ran": 1,
+        "strokes": 1,
+        "points": 9,
+        "movement": {
+          "intended_vertices": 1465,
+          "protected_vertices": 12265,
+          "intended_max": 0.0012309511390467516,
+          "signed_min": 0,
+          "signed_max": 0.001230948922218128,
+          "signed_mean": 4.369264847215093e-05,
+          "protected_max": 0,
+          "unmeasured_fraction": 0
+        },
+        "restored": true
+      }
+    }
+  ],
+  "protected-region-rejection": [
+    {
+      "tool": "mouse_strokes",
+      "result": {
+        "error": "sculpt_check_failed",
+        "ran": 1,
+        "strokes": 1,
+        "points": 9,
+        "movement": {
+          "half_peak_bounds": {
+            "min": [
+              -0.008817,
+              -0.023056,
+              -0.00589
+            ],
+            "max": [
+              0.000104,
+              -0.022427,
+              0.00589
+            ]
+          },
+          "intended_vertices": 18,
+          "protected_vertices": 13712,
+          "intended_max": 0.0012309511390467516,
+          "signed_min": 0.0005099688715163769,
+          "signed_max": 0.001230948922218128,
+          "signed_mean": 0.0008850073236142385,
+          "protected_max": 0.0011774393900482187,
+          "unmeasured_fraction": 0
+        },
+        "restored": true
+      }
+    }
+  ],
+  "depth-loop": [
+    {
+      "tool": "stroke_loop",
+      "result": {
+        "converged": true,
+        "start": {
+          "max": 0.001,
+          "rms": 0.001
+        },
+        "final": {
+          "max": 0.000235,
+          "rms": 0.000235
+        },
+        "rounds": [
+          {
+            "round": 0,
+            "places": 1,
+            "strokes": 1,
+            "max": 0.000235,
+            "rms": 0.000235,
+            "gain": {
+              "add": 0.0012,
+              "remove": 0.0012
+            }
+          }
+        ],
+        "strokes": 1,
+        "effect": "changed",
+        "route": "system"
+      }
+    }
+  ],
+  "calibration-clay": [
+    {
+      "tool": "mouse_strokes",
+      "result": {
+        "ran": 1,
+        "strokes": 1,
+        "points": 9,
+        "movement": {
+          "half_peak_bounds": {
+            "min": [
+              -0.001875,
+              -0.021986,
+              -0.001875
+            ],
+            "max": [
+              0.001875,
+              -0.021896,
+              0.001875
+            ]
+          },
+          "intended_vertices": 7225,
+          "protected_vertices": 9416,
+          "intended_max": 0.00019574539073130776,
+          "signed_min": -8.400351328624021e-05,
+          "signed_max": 0.00019574537873268127,
+          "signed_mean": 5.070090552462417e-07,
+          "protected_max": 0,
+          "unmeasured_fraction": 0
+        },
+        "effect": "verified",
+        "route": "system",
+        "delivery": "hid"
+      }
+    }
+  ],
+  "multires-live-read": [
+    {
+      "tool": "mouse_strokes",
+      "result": {
+        "error": "sculpt_surface_stale",
+        "ran": 0
+      }
+    }
+  ],
+  "multires-checkpoint": [
+    {
+      "tool": "mouse_strokes",
+      "result": {
+        "strokes": 1,
+        "ran": 1,
+        "points": 9,
+        "effect": "unverified",
+        "route": "system",
+        "delivery": "hid"
+      }
+    },
+    {
+      "tool": "saved_surface_comparison",
+      "result": {
+        "accepted": true,
+        "initial": {
+          "vertices": 55106,
+          "faces": 55104,
+          "multires_levels": [
+            1
+          ]
+        },
+        "movement": {
+          "intended_max": 0.0012309168232604861,
+          "protected_max": 1.341104507446289e-07,
+          "signed_min": -1.2704902979817322e-14,
+          "signed_max": 0.0012309147277846932,
+          "vertices": 55106,
+          "intended_vertices": 6033,
+          "protected_vertices": 49073,
+          "unmeasured_fraction": 0,
+          "source": "saved_evaluated_mesh"
+        }
+      }
+    }
+  ],
+  "multires-undo": [
+    {
+      "tool": "mouse_strokes",
+      "result": {
+        "strokes": 1,
+        "ran": 1,
+        "points": 9,
+        "effect": "unverified",
+        "route": "system",
+        "delivery": "hid"
+      }
+    },
+    {
+      "tool": "saved_surface_comparison",
+      "result": {
+        "accepted": false,
+        "initial": {
+          "vertices": 55106,
+          "faces": 55104,
+          "multires_levels": [
+            1
+          ]
+        },
+        "movement": {
+          "intended_max": 0.0012309168232604861,
+          "protected_max": 1.341104507446289e-07,
+          "signed_min": -1.2704902979817322e-14,
+          "signed_max": 0.0012309147277846932,
+          "vertices": 55106,
+          "intended_vertices": 6033,
+          "protected_vertices": 49073,
+          "unmeasured_fraction": 0,
+          "source": "saved_evaluated_mesh"
+        },
+        "restoration": {
+          "tolerance": 3e-07,
+          "movement": {
+            "intended_max": 1.862645149230957e-09,
+            "protected_max": 1.341104507446289e-07,
+            "signed_min": -2.5409805959634643e-14,
+            "signed_max": 1.8496757459018909e-09,
+            "vertices": 55106,
+            "intended_vertices": 6033,
+            "protected_vertices": 49073,
+            "unmeasured_fraction": 0,
+            "source": "saved_evaluated_mesh"
+          }
+        },
+        "restored": true
+      }
+    }
+  ],
+  "eyelid-checked": [
+    {
+      "tool": "mouse_strokes",
+      "result": {
+        "error": "user_active"
+      }
+    },
+    {
+      "tool": "mouse_strokes",
+      "result": {
+        "ran": 1,
+        "strokes": 1,
+        "points": 5,
+        "movement": {
+          "half_peak_bounds": {
+            "min": [
+              -0.001912,
+              -0.011737,
+              0.003453
+            ],
+            "max": [
+              0.001912,
+              -0.010897,
+              0.00547
+            ]
+          },
+          "intended_vertices": 2079,
+          "protected_vertices": 1658,
+          "intended_max": 0.0004414580762386322,
+          "signed_min": 0,
+          "signed_max": 0.00016194577630421515,
+          "signed_mean": 8.21250060010538e-06,
+          "protected_max": 0,
+          "unmeasured_fraction": 0
+        },
+        "effect": "verified",
+        "route": "system",
+        "delivery": "hid"
+      }
+    }
+  ],
+  "scan-checked": [
+    {
+      "tool": "mouse_strokes",
+      "result": {
+        "error": "user_active"
+      }
+    },
+    {
+      "tool": "mouse_strokes",
+      "result": {
+        "ran": 1,
+        "strokes": 1,
+        "points": 9,
+        "movement": {
+          "half_peak_bounds": {
+            "min": [
+              -0.028391,
+              -0.042929,
+              -0.024646
+            ],
+            "max": [
+              0.026959,
+              -0.032949,
+              0.024915
+            ]
+          },
+          "intended_vertices": 24696,
+          "protected_vertices": 50306,
+          "intended_max": 0.0035512004608623205,
+          "signed_min": -7.947104282853806e-05,
+          "signed_max": 0.0035435654947803073,
+          "signed_mean": 0.0001823517257579442,
+          "protected_max": 0,
+          "unmeasured_fraction": 0
+        },
+        "effect": "verified",
+        "route": "system",
+        "delivery": "hid"
+      }
+    }
+  ],
+  "flank-checked": [
+    {
+      "tool": "mouse_strokes",
+      "result": {
+        "ran": 1,
+        "strokes": 1,
+        "points": 9,
+        "movement": {
+          "intended_vertices": 1465,
+          "protected_vertices": 12265,
+          "intended_max": 0.0012309511390467516,
+          "signed_min": 0,
+          "signed_max": 0.001230948922218128,
+          "signed_mean": 4.369264847473956e-05,
+          "protected_max": 0,
+          "unmeasured_fraction": 0
+        },
+        "effect": "verified",
+        "route": "system",
+        "delivery": "hid"
+      }
+    }
+  ]
+}

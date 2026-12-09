@@ -1,4 +1,4 @@
-// 7.8.1, from following a Blender sculpting tutorial through this server:
+// 8.0, from following a Blender sculpting tutorial through this server:
 // - captures said nothing about the pointer, so an agent could not tell where its cursor was in the image;
 // - a key could not stay held across calls (hold the C key, click, then let go in a later call).
 import assert from 'node:assert/strict'
