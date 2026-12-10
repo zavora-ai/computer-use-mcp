@@ -20,6 +20,9 @@ pub struct SessionStateReport {
     pub off_console: bool,
     pub backend: String,
     pub detail: Option<String>,
+    /// 8.0.2 (L1): every signal that said the screen is locked, by name (`cgsession`, `loginwindow_shield`,
+    /// `wts_locked`, `wts_unknown`, `logind`, `screensaver:<service>`, `locker:<process>`). Empty when none did.
+    pub signals: Vec<String>,
 }
 
 #[napi]
@@ -57,16 +60,23 @@ pub fn release_display_awake() {
 #[cfg(target_os = "macos")]
 mod platform {
     use super::SessionStateReport;
+    use core_foundation::array::{CFArray, CFArrayRef};
     use core_foundation::base::{CFType, TCFType};
     use core_foundation::boolean::CFBoolean;
     use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
+    use core_foundation::number::CFNumber;
     use core_foundation::string::{CFString, CFStringRef};
     use std::sync::Mutex;
 
     #[link(name = "CoreGraphics", kind = "framework")]
     extern "C" {
         fn CGSessionCopyCurrentDictionary() -> CFDictionaryRef;
+        fn CGWindowListCopyWindowInfo(option: u32, relative_to_window: u32) -> CFArrayRef;
     }
+    const K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY: u32 = 1;
+    /// The screen saver window level (`CGWindowLevelForKey(kCGScreenSaverWindowLevelKey)`); the lock screen's shield
+    /// sits at or above it.
+    const SCREEN_SAVER_LEVEL: i64 = 1000;
 
     #[link(name = "IOKit", kind = "framework")]
     extern "C" {
@@ -87,6 +97,25 @@ mod platform {
         value.downcast::<CFBoolean>().map(bool::from)
     }
 
+    /// 8.0.2 (L1): a window of loginwindow's on screen at the screen saver level or above: the lock screen's shield.
+    /// Read through the public window list, so it holds if Apple renames the session key below. While the screen is
+    /// unlocked loginwindow has no window on screen (checked on macOS 26.2).
+    fn loginwindow_shield() -> bool {
+        let raw = unsafe { CGWindowListCopyWindowInfo(K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY, 0) };
+        if raw.is_null() {
+            return false;
+        }
+        let windows: CFArray<CFDictionary<CFString, CFType>> = unsafe { CFArray::wrap_under_create_rule(raw) };
+        let owner_key = CFString::from_static_string("kCGWindowOwnerName");
+        let layer_key = CFString::from_static_string("kCGWindowLayer");
+        let found = windows.iter().any(|window| {
+            let owner = window.find(&owner_key).and_then(|value| value.downcast::<CFString>()).map(|name| name.to_string());
+            let layer = window.find(&layer_key).and_then(|value| value.downcast::<CFNumber>()).and_then(|number| number.to_i64());
+            owner.as_deref() == Some("loginwindow") && layer.unwrap_or(0) >= SCREEN_SAVER_LEVEL
+        });
+        found
+    }
+
     pub fn state() -> SessionStateReport {
         let raw = unsafe { CGSessionCopyCurrentDictionary() };
         if raw.is_null() {
@@ -98,19 +127,28 @@ mod platform {
                 off_console: true,
                 backend: "cg_session".into(),
                 detail: Some("no window-server session".into()),
+                signals: Vec::new(),
             };
         }
         let dict: CFDictionary<CFString, CFType> = unsafe { CFDictionary::wrap_under_create_rule(raw) };
-        // The key is present (and true) only while the screen is locked.
-        let locked = flag(&dict, "CGSSessionScreenIsLocked").unwrap_or(false);
+        // The key is present (and true) only while the screen is locked. It is undocumented, so a second, public signal
+        // is read beside it: either one says locked (8.0.2, L1).
+        let mut signals = Vec::new();
+        if flag(&dict, "CGSSessionScreenIsLocked").unwrap_or(false) {
+            signals.push("cgsession".to_string());
+        }
+        if loginwindow_shield() {
+            signals.push("loginwindow_shield".to_string());
+        }
         let on_console = flag(&dict, "kCGSSessionOnConsoleKey").unwrap_or(true);
         SessionStateReport {
-            locked: Some(locked),
+            locked: Some(!signals.is_empty()),
             disconnected: false,
             secure_desktop: false,
             off_console: !on_console,
             backend: "cg_session".into(),
             detail: None,
+            signals,
         }
     }
 
@@ -155,6 +193,8 @@ mod platform {
     static AWAKE: AtomicBool = AtomicBool::new(false);
     const WTS_SESSIONSTATE_LOCK: u32 = 0;
     const WTS_SESSIONSTATE_UNLOCK: u32 = 1;
+    /// 8.0.2 (L1): Windows cannot tell; counted as locked.
+    const WTS_SESSIONSTATE_UNKNOWN: u32 = 0xFFFF_FFFF;
 
     fn session_flags() -> Option<(Option<bool>, bool)> {
         unsafe {
@@ -171,7 +211,7 @@ mod platform {
             let info = &*(buffer.0 as *const WTSINFOEXW);
             let level1 = &info.Data.WTSInfoExLevel1;
             let locked = match level1.SessionFlags as u32 {
-                WTS_SESSIONSTATE_LOCK => Some(true),
+                WTS_SESSIONSTATE_LOCK | WTS_SESSIONSTATE_UNKNOWN => Some(true),
                 WTS_SESSIONSTATE_UNLOCK => Some(false),
                 _ => None,
             };
@@ -208,13 +248,22 @@ mod platform {
 
     pub fn state() -> SessionStateReport {
         let (locked, disconnected) = session_flags().unwrap_or((None, false));
+        let secure_desktop = input_desktop_is_secure();
+        let mut signals = Vec::new();
+        if locked == Some(true) {
+            signals.push("wts_locked".to_string());
+        }
+        if secure_desktop {
+            signals.push("secure_desktop".to_string());
+        }
         SessionStateReport {
             locked,
             disconnected,
-            secure_desktop: input_desktop_is_secure(),
+            secure_desktop,
             off_console: false,
             backend: "wts".into(),
             detail: None,
+            signals,
         }
     }
 
@@ -239,41 +288,128 @@ mod platform {
 mod platform {
     use super::SessionStateReport;
 
-    pub fn state() -> SessionStateReport {
-        // logind knows whether this session is locked (LockedHint), on X11 and Wayland alike.
+    /// logind's `LockedHint` for this session: set by gnome-shell and kscreenlocker, not by xss-lock (and, from their
+    /// sources, not by light-locker or xfce4-screensaver either).
+    fn logind_hint() -> (Option<bool>, String, Option<String>) {
         let session = std::env::var("XDG_SESSION_ID").unwrap_or_else(|_| "self".into());
         match crate::linux_tools::output("loginctl", &["show-session", &session, "-p", "LockedHint", "--value"]) {
             Ok(out) if out.status.success() => {
                 let value = String::from_utf8_lossy(&out.stdout).trim().to_ascii_lowercase();
-                SessionStateReport {
-                    locked: match value.as_str() {
-                        "yes" => Some(true),
-                        "no" => Some(false),
-                        _ => None,
-                    },
-                    disconnected: false,
-                    secure_desktop: false,
-                    off_console: false,
-                    backend: "logind".into(),
-                    detail: None,
-                }
+                let hint = match value.as_str() {
+                    "yes" => Some(true),
+                    "no" => Some(false),
+                    _ => None,
+                };
+                (hint, "logind".into(), None)
             }
-            Ok(out) => SessionStateReport {
-                locked: None,
-                disconnected: false,
-                secure_desktop: false,
-                off_console: false,
-                backend: "logind".into(),
-                detail: Some(String::from_utf8_lossy(&out.stderr).trim().chars().take(200).collect()),
-            },
-            Err(error) => SessionStateReport {
-                locked: None,
-                disconnected: false,
-                secure_desktop: false,
-                off_console: false,
-                backend: "none".into(),
-                detail: Some(error.reason),
-            },
+            Ok(out) => (None, "logind".into(), Some(String::from_utf8_lossy(&out.stderr).trim().chars().take(200).collect())),
+            Err(error) => (None, "none".into(), Some(error.reason)),
+        }
+    }
+
+    /// 8.0.2 (L1): the screen savers that answer `GetActive` on the session bus. A service is asked only when it has an
+    /// owner (`NameHasOwner`), so asking never starts one.
+    const SCREEN_SAVERS: [(&str, &str); 5] = [
+        ("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver"),
+        ("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver"),
+        ("org.xfce.ScreenSaver", "/org/xfce/ScreenSaver"),
+        ("org.mate.ScreenSaver", "/org/mate/ScreenSaver"),
+        ("org.cinnamon.ScreenSaver", "/org/cinnamon/ScreenSaver"),
+    ];
+    static BUS: std::sync::Mutex<Option<zbus::blocking::Connection>> = std::sync::Mutex::new(None);
+
+    /// Each screen saver's answer: `Some(true)` active (locked), `Some(false)` not, absent when it is not running.
+    fn screen_savers() -> Vec<(&'static str, bool)> {
+        let mut bus = match BUS.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if bus.is_none() {
+            *bus = zbus::blocking::Connection::session().ok();
+        }
+        let Some(connection) = bus.as_ref() else {
+            return Vec::new();
+        };
+        let Ok(dbus) = zbus::blocking::Proxy::new(connection, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus") else {
+            return Vec::new();
+        };
+        let mut answers = Vec::new();
+        for (name, path) in SCREEN_SAVERS {
+            let owned: bool = dbus.call("NameHasOwner", &(name,)).unwrap_or(false);
+            if !owned {
+                continue;
+            }
+            let active = zbus::blocking::Proxy::new(connection, name, path, name).and_then(|proxy| proxy.call::<_, _, bool>("GetActive", &()));
+            if let Ok(active) = active {
+                answers.push((name, active));
+            }
+        }
+        answers
+    }
+
+    /// 8.0.2 (L1): screen lockers that are running only while the screen is locked, by process name, for this user.
+    const LOCKERS: [&str; 8] = ["i3lock", "swaylock", "slock", "xsecurelock", "xlock", "hyprlock", "gtklock", "waylock"];
+
+    fn running_lockers() -> Vec<String> {
+        use std::os::unix::fs::MetadataExt;
+        let uid = unsafe { libc::getuid() };
+        let Ok(entries) = std::fs::read_dir("/proc") else {
+            return Vec::new();
+        };
+        let mut found = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(pid) = name.to_str().filter(|text| text.bytes().all(|b| b.is_ascii_digit())) else {
+                continue;
+            };
+            if entry.metadata().map(|meta| meta.uid() != uid).unwrap_or(true) {
+                continue;
+            }
+            let Ok(comm) = std::fs::read_to_string(format!("/proc/{pid}/comm")) else {
+                continue;
+            };
+            let comm = comm.trim();
+            if LOCKERS.contains(&comm) && !found.iter().any(|seen: &String| seen == comm) {
+                found.push(comm.to_string());
+            }
+        }
+        found
+    }
+
+    pub fn state() -> SessionStateReport {
+        // logind knows whether this session is locked (LockedHint), on X11 and Wayland alike, when the locker tells it.
+        // 8.0.2 (L1): the screen savers on the session bus and the lockers that run only while locked are read beside
+        // it, and any one of them saying locked is enough.
+        let (hint, backend, detail) = logind_hint();
+        let savers = screen_savers();
+        let lockers = running_lockers();
+        let mut signals = Vec::new();
+        if hint == Some(true) {
+            signals.push("logind".to_string());
+        }
+        for (name, active) in &savers {
+            if *active {
+                signals.push(format!("screensaver:{name}"));
+            }
+        }
+        for locker in &lockers {
+            signals.push(format!("locker:{locker}"));
+        }
+        let locked = if !signals.is_empty() {
+            Some(true)
+        } else if hint == Some(false) || !savers.is_empty() {
+            Some(false)
+        } else {
+            None
+        };
+        SessionStateReport {
+            locked,
+            disconnected: false,
+            secure_desktop: false,
+            off_console: false,
+            backend,
+            detail,
+            signals,
         }
     }
 

@@ -39,7 +39,8 @@ test('the catalog has every tool once and MUTATING_TOOLS matches the mutates fla
   // 8.0 also added the opt-in group `strokes` (mouse_strokes, measure_capture, stroke_loop), listed only when it is on
   // 8.0 with the whole v8 roadmap: observe, set_mode, confirm_action, drag_and_drop, drop_files, tree_run, tree_status,
   // touch, record_screen, click_menu and read_tooltips; and arrange_windows and dock
-  assert.equal(names.length, 101, `expected 101 tools (7.7.0 added run_steps; 8.0.0 export_steps, hand_off, ask_person, the three stroke tools, the roadmap's eleven, arrange_windows, dock, system_settings and status_items), got ${names.length}`)
+  // 8.0.2 added the opt-in group `locked` (locked_mode), listed only when the operator turns it on
+  assert.equal(names.length, 102, `expected 102 tools (7.7.0 added run_steps; 8.0.0 export_steps, hand_off, ask_person, the three stroke tools, the roadmap's eleven, arrange_windows, dock, system_settings and status_items; 8.0.2 locked_mode), got ${names.length}`)
   assert.equal(names.filter(name => !TOOL_CATALOG[name].group).length, 98)
   for (const [name, meta] of Object.entries(TOOL_CATALOG)) {
     assert.equal(MUTATING_TOOLS.has(name), meta.mutates, `${name}: MUTATING_TOOLS vs mutates mismatch`)

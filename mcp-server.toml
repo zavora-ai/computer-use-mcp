@@ -657,6 +657,13 @@ requires_approval = false
 credential_bindings = []
 
 [[tools]]
+name = "locked_mode"
+description = "Opt-in (COMPUTER_USE_ALLOW_LOCKED): work behind the lock with the person's consent; scripts, files and the clipboard only"
+risk_class = "internal_write"
+requires_approval = false
+credential_bindings = []
+
+[[tools]]
 name = "set_mode"
 description = "Foreground or background mode: no activation, pointer or hardware input"
 risk_class = "read_only"

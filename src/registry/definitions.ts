@@ -779,6 +779,12 @@ export function defineV7Tools(registry: Pick<ToolRegistry, 'define' | 'getMeta'>
     clear: z.boolean().optional().default(false),
   }, NONE_READ)
   tool('get_target', 'Show the session target window (set by set_target or by the last activation, click or keystroke) and whether it is still on screen.', {}, NONE_READ)
+  tool('locked_mode', 'Work behind the lock (opt-in). arm before the person locks: they confirm on the card (task, apps, end time). Behind the lock only scripts addressed to those apps, file work and the clipboard run; the rest waits for unlock. No action: status.', {
+    action: z.enum(['status', 'arm', 'disarm']).optional(),
+    task: z.string().max(200).optional().describe('arm: what you will do, for the person to check.'),
+    apps: z.array(z.string().min(1).max(120)).max(10).optional().describe('arm: the apps you may work with.'),
+    until_minutes: z.number().int().min(1).max(480).optional().describe('arm: how long (default 60).'),
+  }, NONE_READ)
   tool('control_status', 'Whether the person paused or stopped the agent from the status card (running | paused | stopped, since when, what it waits on, any hand-off). Call it after paused_by_user, stopped_by_user or handed_off.', {}, NONE_READ)
 
   // ── v5: Agent Spaces ────────────────────────────────────────────────────
