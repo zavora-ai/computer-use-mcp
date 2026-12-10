@@ -199,6 +199,35 @@ export const REFUSALS: Readonly<Record<string, RefusalAdvice>> = {
     hint: 'The screen is locked, so input and captures go nowhere. Ask the person to unlock it; do not try to type a password.',
     next: () => controlStatus,
   },
+  // 8.0.2: locked mode.
+  locked_route_unavailable: {
+    hint: 'Behind the lock only scripts addressed to the apps the person allowed, file work and the clipboard run. Anything else waits until they unlock: ask_person or confirm_action show their card then.',
+    next: () => ({ tool: 'locked_mode', arguments: {} }),
+  },
+  locked_mode_other_session: {
+    hint: 'Another session armed locked mode; only it works behind the lock. Wait until the person unlocks.',
+    next: () => controlStatus,
+  },
+  locked_mode_unavailable: {
+    hint: 'Locked mode is off here (the operator did not turn it on, or an administrator blocked it). Work only while the screen is unlocked.',
+  },
+  locked_mode_needs_unlocked_screen: {
+    hint: 'Arm locked mode before the person locks: they agree on the status card, which the lock hides. Ask them when they are back.',
+    next: () => controlStatus,
+  },
+  locked_mode_needs_consent: {
+    hint: 'Locked mode needs the person to agree on the status card or through the host, and neither is available. Work while the screen is unlocked.',
+  },
+  locked_mode_declined: {
+    hint: 'The person did not agree to work behind the lock. Do the work while the screen is unlocked, or ask them again later.',
+  },
+  locked_mode_armed: {
+    hint: 'Locked mode is already armed. locked_mode {} shows it; disarm first to change the task, apps or time.',
+    next: () => ({ tool: 'locked_mode', arguments: {} }),
+  },
+  locked_app_refused: {
+    hint: 'The lock screen and sign-in prompts can never be allowed. Name the apps the task needs.',
+  },
   session_disconnected: {
     hint: 'The Remote Desktop session is disconnected; input and captures go nowhere until someone reconnects. Report it.',
     next: () => controlStatus,

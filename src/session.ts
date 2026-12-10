@@ -62,7 +62,7 @@ import { HelperFailure, compileSwiftHelper, createMacosHelper, defaultHelperCach
 import { windowsOcr } from './session/windows-ocr.js'
 import { randomBytes } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { homedir, release as osRelease, tmpdir } from 'node:os'
 import { defaultPidDeliveryPath, PidDeliveryStore } from './session/pid-delivery.js'
 import { createUserActivityGuard, type UserActivityGuard } from './session/user-activity.js'
 import { maskCardInCaptures } from './session/card-guard.js'
@@ -85,8 +85,10 @@ import { realpathSync } from 'node:fs'
 import { AgentHandOff } from './session/agent-handoff.js'
 import { annotateChecks, applyFixes, extraChecks, liveSelfTest, writeBundle } from './session/doctor-extra.js'
 import { backgroundRoute, modeFromEnv, type SessionMode } from './session/background-mode.js'
+import { LockedMode, lockedModeConfig, lockedRoute, measuredRoutes, summaryLine, type AdminBlockReading, type LockedSummary } from './session/locked-mode.js'
+import { osKey } from './session/locked-routes.js'
 import { AgentDisplay, AgentDisplayError, agentDisplayUnsupported } from './session/agent-display.js'
-import { OperatorControl, defaultCardPresenter, describeAction, emergencyChord, statusCardEnabled, takeoverEnabled } from './session/operator-control.js'
+import { OperatorControl, TAKEOVER_MOVEMENT, defaultCardPresenter, describeAction, emergencyChord, statusCardEnabled, takeoverEnabled } from './session/operator-control.js'
 import {
   errJson,
   type ToolResult,
@@ -149,6 +151,11 @@ export interface SessionRequestContext {
   /** 8.0: who called, for the audit log: the MCP client's name and version, and an HTTP host's verified principal. */
   client?: { name: string; version?: string }
   principal?: string
+  /**
+   * 8.0.2 (locked mode): set by the session on a call it admitted behind the lock, so its audit records say so. A
+   * value a host passes in is dropped.
+   */
+  behindLock?: boolean
 }
 
 /**
@@ -267,6 +274,13 @@ export interface SessionOptions {
   keepAliveMs?: number
   /** 8.0: the opt-in tool groups that are on (`strokes`); a tool of a group that is off is neither listed nor callable. */
   groups?: readonly string[]
+  /**
+   * 8.0.2: locked mode, background work behind the lock (default `COMPUTER_USE_ALLOW_LOCKED=true`). The person still
+   * agrees on the status card before locking, and an administrator's block wins over this.
+   */
+  allowLocked?: boolean
+  /** 8.0.2: the administrator's block on locked mode, for a host that reads its own policy (default: the OS's). */
+  lockedModeAdmin?: (platform: NodeJS.Platform) => AdminBlockReading
   /** 8.0: how often a hand-off's watcher polls (tests shorten it). */
   handOffPollMs?: number
   /**
@@ -290,6 +304,8 @@ export const HANDOFF_POLL_MS = 750
 
 const IS_WINDOWS = process.platform === 'win32'
 /** 7.7.0 (K5): tools that capture the screen, refused with the mutating ones while the screen is locked. */
+/** 8.0.2 (L1): how often the screen is read during an action. */
+const LOCK_WATCH_MS = 250
 const CAPTURE_TOOLS = new Set(['screenshot', 'zoom', 'snapshot', 'read_window_text', 'click_text', 'click_menu', 'read_tooltips', 'wait_for_text', 'wait_for_stable'])
 
 // MUTATING_TOOLS imported from tool-catalog.ts (SSOT with ToolMeta.mutates; includes resize_window).
@@ -368,6 +384,8 @@ export function createSession(opts: SessionOptions = {}): Session {
       try { agentHandOff?.close() } catch { /* nothing held */ }
       try { agentDisplay?.stop() } catch { /* not running */ }
       stopHandOffWatch()
+      // 8.0.2 (L3): a locked run ends with the session that armed it.
+      try { lockedMode.end('session') } catch { /* not armed */ }
       try { control.close() } catch { /* the card is optional */ }
       try { inputHandler.releaseHeldKeys() } catch { /* nothing held */ }
       try { macosHelper?.close?.() } catch { /* the warm helper exits with this process anyway */ }
@@ -464,37 +482,104 @@ export function createSession(opts: SessionOptions = {}): Session {
     if (Date.now() - machineReadAt >= 30_000 || (wifiWatchdog && wifiWatchdog.at + 5_000 > Date.now())) {
       try { refreshMachine() } catch { /* the readings are best effort */ }
     }
+    // 8.0.2 (L1, L3): see a lock while the display is held awake (to let it go) and the end of a locked run.
+    if (awakeHeld || lockedMode.isArmed()) { try { readScreen(0) } catch { /* best effort */ } }
   }, 5_000) : undefined
   machinePoll?.unref?.()
-  // 7.7.0 (K5): keep the display awake while an agent works, released after ten quiet minutes or on close.
+  // 8.0.2 (locked mode, spec L3): the operator's flag, the administrator's block, and the mode's state.
+  const platformNow = opts.platform ?? process.platform
+  const lockedConfig = lockedModeConfig({
+    ...(opts.allowLocked !== undefined ? { allowLocked: opts.allowLocked } : {}),
+    platform: platformNow,
+    ...(opts.lockedModeAdmin ? { readBlock: opts.lockedModeAdmin } : {}),
+  })
+  const lockedMode = new LockedMode(lockedConfig)
+  const lockedMeasured = measuredRoutes(platformNow, osKey(platformNow, osRelease()))
+  // 7.7.0 (K5): keep the display awake while an agent works, released after ten quiet minutes or on close. 8.0.2 (L1):
+  // and as soon as the screen locks, so a locked display is never kept lit; never on Linux, where the holds the desktop
+  // offers (the ScreenSaver and GNOME idle inhibitors) also stop the lock from coming.
   const AWAKE_RELEASE_MS = 10 * 60_000
   let awakeTimer: ReturnType<typeof setTimeout> | undefined
+  let awakeHeld = false
+  const releaseAwake = () => {
+    if (awakeTimer) { clearTimeout(awakeTimer); awakeTimer = undefined }
+    if (!awakeHeld) return
+    awakeHeld = false
+    try { n.releaseDisplayAwake?.() } catch { /* best effort */ }
+  }
   const keepAwake = () => {
     if (process.env.COMPUTER_USE_KEEP_AWAKE === 'false' || typeof n.holdDisplayAwake !== 'function') return
-    try { n.holdDisplayAwake('computer-use-mcp: an agent is using this computer') } catch { return }
+    if (platformNow === 'linux' || screen?.locked === true) return
+    try { awakeHeld = n.holdDisplayAwake('computer-use-mcp: an agent is using this computer') !== false } catch { return }
     if (awakeTimer) clearTimeout(awakeTimer)
-    awakeTimer = setTimeout(() => { try { n.releaseDisplayAwake?.() } catch { /* best effort */ } }, AWAKE_RELEASE_MS)
+    awakeTimer = setTimeout(releaseAwake, AWAKE_RELEASE_MS)
     awakeTimer.unref?.()
   }
   // 7.7.0 (K5): a locked screen, a disconnected Remote Desktop session or the secure desktop takes no input and
-  // shows nothing worth capturing; read the session state at most once a second.
-  let sessionState: { at: number; refusal: Record<string, unknown> | undefined } | undefined
-  const sessionRefusal = (tool: string): Record<string, unknown> | undefined => {
+  // shows nothing worth capturing; read the session state at most once a second. 8.0.2 (L1): the native reading has
+  // more than one lock signal (any one says locked), it is read again during an action, and a lock or an unlock moves
+  // locked mode on.
+  interface ScreenReading { at: number; locked: boolean | null; disconnected: boolean; secureDesktop: boolean; offConsole: boolean; signals: string[] }
+  let screen: ScreenReading | undefined
+  let screenLockedSince: number | undefined
+  let inputAtLock: { movement: number; keys: number; buttons: number } | undefined
+  const physicalCounters = () => { try { return n.getPhysicalInputCounters?.() } catch { return undefined } }
+  const showLockedSummary = (summary: LockedSummary | undefined) => {
+    if (!summary || summary.locked_at === null) return
+    try { control.begin({ tool: 'locked_mode', label: summaryLine(summary) }); control.finish('done') } catch { /* the card is optional */ }
+  }
+  const noteScreen = (reading: ScreenReading) => {
+    const locked = reading.locked === true
+    if (locked && screenLockedSince === undefined) {
+      screenLockedSince = reading.at
+      inputAtLock = physicalCounters()
+      releaseAwake()
+    } else if (!locked && screenLockedSince !== undefined) {
+      screenLockedSince = undefined
+      inputAtLock = undefined
+    }
+    if (control.state() === 'stopped') { showLockedSummary(lockedMode.end('stop')); return }
+    const counters = locked ? physicalCounters() : undefined
+    const touched = Boolean(inputAtLock && counters?.supported && (counters.keys > inputAtLock.keys || counters.buttons > inputAtLock.buttons
+      || counters.movement - inputAtLock.movement > TAKEOVER_MOVEMENT))
+    showLockedSummary(lockedMode.noteScreen(locked, touched))
+  }
+  const readScreen = (maxAgeMs = 1000): ScreenReading | undefined => {
     if (typeof n.getSessionState !== 'function') return undefined
     const now = Date.now()
-    if (!sessionState || now - sessionState.at > 1000) {
-      let refusal: Record<string, unknown> | undefined
-      try {
-        const state = n.getSessionState()
-        if (state.disconnected) refusal = { error: 'session_disconnected', message: 'The Remote Desktop session is disconnected.' }
-        else if (state.locked === true) refusal = { error: 'screen_locked', message: 'The screen is locked.' }
-        else if (state.offConsole) refusal = { error: 'screen_locked', message: 'Another user has the console (fast user switching).' }
-        else if (state.secureDesktop) refusal = { error: 'secure_desktop', message: 'A UAC prompt or the sign-in screen has the input.' }
-      } catch { refusal = undefined }
-      sessionState = { at: now, refusal }
+    if (screen && now - screen.at <= maxAgeMs) return screen
+    try {
+      const state = n.getSessionState()
+      screen = {
+        at: now, locked: state.locked ?? null, disconnected: Boolean(state.disconnected), secureDesktop: Boolean(state.secureDesktop),
+        offConsole: Boolean(state.offConsole), signals: Array.isArray(state.signals) ? state.signals.map(String) : [],
+      }
+    } catch {
+      screen = { at: now, locked: null, disconnected: false, secureDesktop: false, offConsole: false, signals: [] }
     }
-    return sessionState.refusal ? { ...sessionState.refusal, tool } : undefined
+    noteScreen(screen)
+    return screen
   }
+  const screenRefusal = (reading: ScreenReading): Record<string, unknown> | undefined => {
+    if (reading.disconnected) return { error: 'session_disconnected', message: 'The Remote Desktop session is disconnected.' }
+    if (reading.locked === true) return { error: 'screen_locked', message: 'The screen is locked.' }
+    if (reading.offConsole) return { error: 'screen_locked', message: 'Another user has the console (fast user switching).' }
+    if (reading.secureDesktop) return { error: 'secure_desktop', message: 'A UAC prompt or the sign-in screen has the input.' }
+    return undefined
+  }
+  const sessionRefusal = (tool: string, maxAgeMs = 1000): Record<string, unknown> | undefined => {
+    const reading = readScreen(maxAgeMs)
+    const refusal = reading ? screenRefusal(reading) : undefined
+    return refusal ? { ...refusal, tool, ...(reading!.signals.length ? { signals: reading!.signals } : {}) } : undefined
+  }
+  const screenStatusBody = (): Record<string, unknown> => ({
+    locked: screen?.locked ?? null,
+    since: screenLockedSince !== undefined ? new Date(screenLockedSince).toISOString() : null,
+    signals: screen?.signals ?? [],
+  })
+  /** Who armed locked mode: only that client works behind the lock. */
+  const lockedOwner = (context?: SessionRequestContext): string =>
+    context?.principal ?? (context?.client ? `${context.client.name}@${context.client.version ?? ''}` : 'local')
   // Start the native input monitor now: it counts its own start as input, so a
   // first reading taken at the first tool call would refuse that call.
   userGuard.activity()
@@ -565,6 +650,8 @@ export function createSession(opts: SessionOptions = {}): Session {
     ...auditIdentity,
     ...(context?.principal && !auditIdentity.principal ? { principal: context.principal } : {}),
     ...(context?.client ? { client: context.client } : {}),
+    // 8.0.2 (L5): a call admitted behind the lock says so in every record it writes.
+    ...(context?.behindLock ? { behind_lock: true } : {}),
   })
   const writeAuditRaw = legacyPolicy.writeAudit
 
@@ -618,6 +705,19 @@ export function createSession(opts: SessionOptions = {}): Session {
         live_share: process.env.COMPUTER_USE_LIVE === 'true',
       }),
     }).map(check => (includeRemediation ? check : { ...check, remediation: undefined }))
+    // 8.0.2 (L3): locked mode, when the operator turned it on or an administrator's file was ignored.
+    if (lockedConfig.flag || lockedConfig.warning) {
+      more.push({
+        id: 'locked_mode',
+        status: lockedConfig.blockedBy || lockedConfig.warning || !lockedConfig.flag ? 'warn' : 'pass',
+        summary: lockedConfig.blockedBy
+          ? `Locked mode is turned on but blocked by the administrator (${lockedConfig.blockedBy}).`
+          : lockedConfig.flag
+            ? `Locked mode is on: once the person agrees on the card, scripts, files and the clipboard can go on behind the lock (${lockedConfig.maxMinutes} min at most).${lockedConfig.warning ? ` ${lockedConfig.warning}` : ''}`
+            : String(lockedConfig.warning),
+        details: { ...lockedMode.status(), measured_routes: [...lockedMeasured] },
+      })
+    }
     let checks = annotateChecks([...(base.checks as DoctorCheck[]), ...more], platform)
     const result: Record<string, unknown> = { ...base, checks }
     if (extra.live) {
@@ -949,6 +1049,7 @@ export function createSession(opts: SessionOptions = {}): Session {
       if (tool === 'tree_status') return treeStatusTool(args)
       if (tool === 'record_screen') return recordScreenTool(args)
       if (tool === 'set_mode') return await setModeTool(args)
+      if (tool === 'locked_mode') return await lockedModeTool(args, signal, onProgress, requestContext)
       if (tool === 'drop_files') return dropFilesTool(args, signal, requestContext)
       if (tool === 'open_application' && typeof args.path === 'string') return openPathTool(args, signal, requestContext)
       if (tool === 'write_clipboard' && (args.image !== undefined || args.files !== undefined)) return writeClipboardTool(args, signal, requestContext)
@@ -3001,6 +3102,57 @@ export function createSession(opts: SessionOptions = {}): Session {
 
   /** hand_off: ask the person to do something only they should do; done: they said it is finished. */
   /** set_mode (8.0, roadmap B1): foreground, or background (no activation, no pointer, no hardware input). */
+  /**
+   * 8.0.2 (L3): locked_mode: status (default), arm (the person agrees on the card before locking: the task, the apps,
+   * the end time) and disarm.
+   */
+  async function lockedModeTool(args: Record<string, unknown>, signal?: AbortSignal, onProgress?: ProgressReporter, requestContext?: SessionRequestContext): Promise<ToolResult> {
+    const action = typeof args.action === 'string' ? args.action : 'status'
+    const reading = readScreen()
+    if (action === 'status') return okJson({ ...lockedMode.status(), screen: screenStatusBody() })
+    if (action === 'disarm') {
+      const ended = lockedMode.end('disarm')
+      return okJson({ ...lockedMode.status(), ...(ended ? { ended } : { message: 'Locked mode was not armed.' }) })
+    }
+    if (action !== 'arm') return errJson({ error: 'invalid_arguments', tool: 'locked_mode', message: 'action is status, arm or disarm.' })
+    if (!lockedConfig.available) {
+      return errJson({
+        error: 'locked_mode_unavailable', tool: 'locked_mode',
+        ...(lockedConfig.blockedBy
+          ? { blocked_by: lockedConfig.blockedBy, message: `The administrator has blocked locked mode (${lockedConfig.blockedBy}).` }
+          : { message: 'The operator has not turned locked mode on (COMPUTER_USE_ALLOW_LOCKED=true).' }),
+      })
+    }
+    if (reading?.locked === true || reading?.offConsole) {
+      return errJson({ error: 'locked_mode_needs_unlocked_screen', tool: 'locked_mode',
+        message: 'The person agrees on the status card before locking, and the card is hidden while the screen is locked. Ask them when they are back.' })
+    }
+    if (lockedMode.isArmed()) return errJson({ error: 'locked_mode_armed', tool: 'locked_mode', message: 'Locked mode is already armed; disarm it first to change it.', status: lockedMode.status() })
+    const checked = lockedMode.validateArm(args)
+    if (!checked.ok) return errJson(checked.refusal)
+    const at = new Date(Date.now() + checked.minutes * 60_000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    const asked = await askConfirmation({
+      action: 'Let the agent work while the screen is locked',
+      details: `While your screen is locked the agent may run scripts addressed to these apps and work with files and the clipboard. It cannot click or type on the screen, and anything that sends, buys, deletes, posts or shares waits for you. It ends when you unlock, at ${at}, or if anyone touches the keyboard or mouse.`,
+      rows: [{ label: 'Task', value: checked.task }, { label: 'Apps', value: checked.apps.join(', ') }, { label: 'Until', value: at }],
+      once: true,
+    }, args, signal, onProgress, requestContext)
+    const cut = cutShortConfirmation('locked_mode', asked.outcome, {})
+    if (cut) return cut
+    if (asked.outcome === 'unavailable') {
+      return errJson({ error: 'locked_mode_needs_consent', tool: 'locked_mode', message: 'Locked mode needs the person to agree, on the status card or through the host, and neither is available here.' })
+    }
+    if (asked.outcome !== 'confirmed' && asked.outcome !== 'always') {
+      return errJson({ error: 'locked_mode_declined', tool: 'locked_mode', reason: asked.outcome,
+        message: asked.outcome === 'timeout' ? 'The person did not answer; locked mode is off.' : 'The person said no; locked mode is off.' })
+    }
+    lockedMode.arm(checked, lockedOwner(requestContext))
+    writeAuditRaw({ ...auditIdentityFor(requestContext), timestamp: new Date().toISOString(), tool: 'locked_mode', mutates: false, decision: 'allow',
+      locked_mode: { action: 'arm', task: checked.task, apps: checked.apps, minutes: checked.minutes } })
+    return okJson({ ...lockedMode.status(), screen: screenStatusBody(),
+      hint: 'Armed. Once the person locks the screen, scripts addressed to these apps, file work and the clipboard go on; anything else is refused (locked_route_unavailable). It ends when they unlock.' })
+  }
+
   async function setModeTool(args: Record<string, unknown>): Promise<ToolResult> {
     const wanted = args.mode === 'background' || args.mode === 'foreground' || args.mode === 'agent_display' ? args.mode : undefined
     if (!wanted) return okJson({ mode: sessionMode, locked: modeLocked, ...(agentDisplay?.active ? { agent_display: agentDisplay.status() } : {}) })
@@ -3038,6 +3190,9 @@ export function createSession(opts: SessionOptions = {}): Session {
   function controlStatusBody(): Record<string, unknown> {
     const status: Record<string, unknown> = { ...control.status(), mode: sessionMode }
     try { status.machine = refreshMachine() } catch { /* the readings are best effort */ }
+    // 8.0.2 (L5): the screen as last read, and locked mode when the operator turned it on.
+    if (readScreen()) status.screen = screenStatusBody()
+    if (lockedConfig.flag) status.locked_mode = lockedMode.status()
     if (agentHandOff) {
       status.agent_handoff = agentHandOff.status()
       const lease = readSessionLease(opts.lockPath ?? DEFAULT_SESSION_LOCK_PATH)
@@ -3626,6 +3781,8 @@ export function createSession(opts: SessionOptions = {}): Session {
 
   const coordinated: Session['dispatch'] = async (tool, args, signal, progress, context) => {
     if (closed) throw new Error('Session is closed')
+    // 8.0.2: only the session marks a call as behind the lock.
+    if (context && 'behindLock' in context) { const { behindLock: _dropped, ...rest } = context; context = rest }
     const mutates = callMutates(tool, args) && !context?.preflight
     // 7.6.1: the person's pause/stop state gates every mutation and aborts the one in flight.
     if (context?.client?.name) lastClientName = context.client.name
@@ -3642,12 +3799,41 @@ export function createSession(opts: SessionOptions = {}): Session {
         args = route.args
       }
     }
-    if ((mutates || CAPTURE_TOOLS.has(tool)) && !context?.preflight) {
+    // 8.0.2 (L1): the agent display (Linux) is the agent's own, out of the person's sight, and no lock covers it.
+    let behindLock = false
+    let lockedApp: string | undefined
+    if ((mutates || CAPTURE_TOOLS.has(tool)) && !context?.preflight && sessionMode !== 'agent_display') {
       const blocked = sessionRefusal(tool)
-      if (blocked) return withRefusalAdvice(tool, args, errJson(blocked), callable)
+      if (blocked) {
+        // 8.0.2 (L4): with locked mode armed, a call that needs no screen goes on behind the lock.
+        const admitted = admitBehindLock(tool, args, blocked, context)
+        if (!admitted) return withRefusalAdvice(tool, args, errJson(blocked), callable)
+        lockedApp = admitted.app
+        if (!admitted.ok) {
+          lockedMode.record(tool, admitted.app, false)
+          return withRefusalAdvice(tool, args, errJson(admitted.refusal), callable)
+        }
+        args = admitted.args
+        behindLock = true
+        context = { ...context, behindLock: true }
+      }
     }
-    if (mutates) keepAwake()
+    if (mutates && !behindLock) keepAwake()
     const effective = mutates ? control.signal(signal) : signal
+    // 8.0.2 (L1): a screen that locks during an action stops it, as a pause does (a drag lets go, held keys come up),
+    // so a batch of steps or strokes never goes on into the lock screen.
+    let lockStop: AbortController | undefined
+    let lockWatch: ReturnType<typeof setInterval> | undefined
+    if (mutates && effective && !behindLock && sessionMode !== 'agent_display' && typeof n.getSessionState === 'function' && typeof AbortSignal.any === 'function') {
+      const stop = new AbortController()
+      lockStop = stop
+      lockWatch = setInterval(() => {
+        const reading = readScreen(0)
+        if (reading && screenRefusal(reading)) { stop.abort(); clearInterval(lockWatch) }
+      }, LOCK_WATCH_MS)
+      lockWatch.unref?.()
+    }
+    const running = lockStop && effective ? AbortSignal.any([effective, lockStop.signal]) : effective
     const tracked = !context?.preflight && getToolMeta(tool)?.job !== 'meta'
     if (tracked) control.begin(describeAction(tool, args, resolvedFor(args)), { mutates })
     // The watcher marks what changes while (and just after) the agent acts as the agent's own doing.
@@ -3658,6 +3844,10 @@ export function createSession(opts: SessionOptions = {}): Session {
     // Only a bare abort is replaced: a tool that answers the interruption itself (sign_in_required when the call hands
     // the desktop over, strokes_stopped with what ran, a checked stroke's movement) keeps its own reply.
     const cutShort = (): ToolResult | undefined => {
+      if (lockStop?.signal.aborted && !signal?.aborted && !effective?.aborted) {
+        return withRefusalAdvice(tool, args, errJson({ error: 'screen_locked', tool, message: 'The screen locked during the call, so it was stopped; buttons and held keys were released.',
+          ...(screen?.signals.length ? { signals: screen.signals } : {}) }), callable)
+      }
       if (!mutates || !effective?.aborted || signal?.aborted || control.state() === 'running') return undefined
       const refusal = control.gate(tool)
       return refusal ? withRefusalAdvice(tool, args, errJson(refusal), callable) : undefined
@@ -3674,7 +3864,7 @@ export function createSession(opts: SessionOptions = {}): Session {
       let result: ToolResult
       try {
         result = mutates
-          ? await coordinateDesktop(opts.lockPath ?? DEFAULT_SESSION_LOCK_PATH, () => dispatch(tool, args, effective, progress, context), effective)
+          ? await coordinateDesktop(opts.lockPath ?? DEFAULT_SESSION_LOCK_PATH, () => dispatch(tool, args, running, progress, context), running)
           : await dispatch(tool, args, effective, progress, context)
       } catch (error) {
         const named = (error as Error)?.name === 'AbortError' || /abort/i.test(String((error as Error)?.message)) ? cutShort() : undefined
@@ -3682,14 +3872,43 @@ export function createSession(opts: SessionOptions = {}): Session {
         throw error
       }
       if (result.isError && bareAbort(result)) result = cutShort() ?? result
+      // A batch that answers the interruption itself (the steps that ran) says the lock stopped it.
+      else if (lockStop?.signal.aborted && !signal?.aborted) result = addResultFields(result, { stopped_by: 'screen_locked' })
+      if (behindLock) {
+        lockedMode.record(tool, lockedApp, !result.isError)
+        result = addResultFields(result, { behind_lock: true })
+      }
+      // 8.0.2 (L5): the agent hears once what ran while the screen was locked.
+      const untold = lockedMode.takeUntold()
+      if (untold) result = addResultFields(result, { unlocked_summary: untold })
       outcome = result.isError ? 'failed' : 'done'
       if (tracked) control.waiting(result.isError && result.structuredContent?.error === 'user_active' ? 'user_active' : null)
       return result
     } finally {
+      if (lockWatch) clearInterval(lockWatch)
       if (mutates) liveWatcher.agentActing(false)
       if (tracked) control.finish(outcome)
     }
   }
+
+  /**
+   * 8.0.2 (L4): the route a refused call takes behind the lock: undefined when locked mode does not apply (not armed,
+   * or the refusal is not a plain lock), else the call's arguments or the refusal.
+   */
+  function admitBehindLock(tool: string, args: Record<string, unknown>, blocked: Record<string, unknown>, context?: SessionRequestContext):
+    ({ ok: true; args: Record<string, unknown>; app?: string } | { ok: false; refusal: Record<string, unknown>; app?: string }) | undefined {
+    if (blocked.error !== 'screen_locked' || screen?.locked !== true || screen.offConsole || screen.disconnected) return undefined
+    if (!lockedMode.isArmed()) return undefined
+    let app: string | undefined
+    try { app = targetController.targetAppForPolicy(args) ?? undefined } catch { app = undefined }
+    const withApp = app ? { app } : {}
+    if (!lockedMode.ownedBy(lockedOwner(context))) {
+      return { ok: false, ...withApp, refusal: { error: 'locked_mode_other_session', tool, message: 'Locked mode was armed by another session; only that session works behind the lock.' } }
+    }
+    const route = lockedRoute(tool, args, { platform: platformNow, apps: lockedMode.apps(), ...withApp, measured: lockedMeasured })
+    return route.ok ? { ok: true, args: route.args, ...withApp } : { ok: false, refusal: route.refusal, ...withApp }
+  }
+
   return {
     dispatch: coordinated,
     preflight: (tool, args, signal, context) => dispatch(tool, args, signal, undefined, { ...context, preflight: true }),

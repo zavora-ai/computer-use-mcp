@@ -43,8 +43,11 @@ export interface ToolMeta {
   group?: ToolGroup
 }
 
-/** 8.0: `strokes` is brush work: many strokes in one call, measuring a capture, and a loop over both. */
-export type ToolGroup = 'strokes'
+/**
+ * 8.0: `strokes` is brush work: many strokes in one call, measuring a capture, and a loop over both. 8.0.2: `locked` is
+ * locked mode (`locked_mode`), listed when the operator turned it on and no administrator blocked it.
+ */
+export type ToolGroup = 'strokes' | 'locked'
 
 export interface McpToolAnnotations {
   readOnlyHint: boolean
@@ -289,11 +292,13 @@ export const TOOL_CATALOG: Record<string, ToolMeta> = {
   get_target: NONE_READ('core'),
   // 7.6.1: the person's pause/stop state (the desktop status card), readable by the model.
   control_status: NONE_READ('core'),
+  // 8.0.2, opt-in group `locked`: background work behind the lock, armed with the person's consent.
+  locked_mode: NONE_READ('core', { idempotentHint: false }),
 }
 
 /** v7.6 R7: the job of every tool (the instructions and get_tool_guide are organised by it). */
 const TOOL_JOBS: Record<ToolJob, readonly string[]> = {
-  meta: ['doctor', 'policy_status', 'set_mode', 'get_tool_guide', 'get_tool_metadata', 'get_app_capabilities', 'discover_applications', 'set_target', 'get_target', 'control_status', 'export_steps', 'hand_off', 'ask_person', 'confirm_action', 'tree_status'],
+  meta: ['doctor', 'policy_status', 'set_mode', 'get_tool_guide', 'get_tool_metadata', 'get_app_capabilities', 'discover_applications', 'set_target', 'get_target', 'control_status', 'export_steps', 'hand_off', 'ask_person', 'confirm_action', 'tree_status', 'locked_mode'],
   observe: ['observe', 'screenshot', 'zoom', 'snapshot', 'read_window_text', 'list_windows', 'get_window', 'get_cursor_window', 'get_frontmost_app',
     'list_running_apps', 'get_display_size', 'list_displays', 'cursor_position', 'read_clipboard', 'wait', 'wait_for_window', 'wait_for_text', 'wait_for_stable', 'measure_capture', 'record_screen'],
   act: ['click', 'left_click', 'right_click', 'middle_click', 'double_click', 'triple_click', 'run_steps', 'tree_run', 'touch', 'click_text', 'click_menu', 'read_tooltips', 'drag_and_drop', 'drop_files', 'mouse_move', 'left_click_drag', 'mouse_drag', 'mouse_strokes', 'stroke_loop',
@@ -334,7 +339,7 @@ for (const [job, names] of Object.entries(TOOL_JOBS) as [ToolJob, readonly strin
   }
 }
 /** 8.0: the opt-in groups. */
-const TOOL_GROUPS: Record<string, ToolGroup> = { mouse_strokes: 'strokes', measure_capture: 'strokes', stroke_loop: 'strokes' }
+const TOOL_GROUPS: Record<string, ToolGroup> = { mouse_strokes: 'strokes', measure_capture: 'strokes', stroke_loop: 'strokes', locked_mode: 'locked' }
 for (const [name, group] of Object.entries(TOOL_GROUPS)) {
   const meta = TOOL_CATALOG[name]
   if (!meta) throw new Error(`TOOL_GROUPS names unknown tool ${name}`)

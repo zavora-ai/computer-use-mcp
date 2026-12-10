@@ -39,6 +39,7 @@ import { bundledSkills, loadBundledSkills } from './skills.js'
 import { ToolRegistry } from './registry/registry.js'
 import { approvalTokenParam, defineV7Tools } from './registry/definitions.js'
 import { McpV71Controller } from './mcp-v7.1.js'
+import { lockedModeConfig } from './session/locked-mode.js'
 import { FILESYSTEM_RESOURCE_PREFIX, filesystemResourceUri, withFilesystemResourceLink } from './resource-links.js'
 import {
   McpTaskManager,
@@ -208,6 +209,12 @@ export function createComputerUseServer(opts: ServerOptions = {}): McpServer {
   const activeProfile = parseProfile(opts.activeProfile ?? process.env.COMPUTER_USE_ACTIVE_PROFILE ?? profile)
   // 8.0: opt-in tool groups (brush work), off unless the host or the environment turns them on.
   const groups: string[] = (opts.strokes ?? process.env.COMPUTER_USE_STROKES === 'true') ? ['strokes'] : []
+  // 8.0.2: locked mode, listed when the operator turned it on and no administrator blocked it.
+  if (lockedModeConfig({
+    ...(opts.allowLocked !== undefined ? { allowLocked: opts.allowLocked } : {}),
+    platform: opts.platform ?? process.platform,
+    ...(opts.lockedModeAdmin ? { readBlock: opts.lockedModeAdmin } : {}),
+  }).available) groups.push('locked')
   const structuredContent = opts.structuredContent
     ?? (process.env.COMPUTER_USE_STRUCTURED_CONTENT !== 'false')
   const legacyFocusTag = opts.legacyFocusTag
@@ -323,6 +330,9 @@ export function createComputerUseServer(opts: ServerOptions = {}): McpServer {
     ...(opts.keepAliveMs !== undefined ? { keepAliveMs: opts.keepAliveMs } : {}),
     groups,
     ...(opts.blender !== undefined ? { blender: opts.blender } : {}),
+    // 8.0.2: locked mode
+    ...(opts.allowLocked !== undefined ? { allowLocked: opts.allowLocked } : {}),
+    ...(opts.lockedModeAdmin ? { lockedModeAdmin: opts.lockedModeAdmin } : {}),
     // 8.0: confirmations and audit identity set by an embedding host
     ...(opts.confirmLabels !== undefined ? { confirmLabels: opts.confirmLabels } : {}),
     ...(opts.treeDir !== undefined ? { treeDir: opts.treeDir } : {}),

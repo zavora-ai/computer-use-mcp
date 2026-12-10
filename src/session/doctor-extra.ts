@@ -66,6 +66,7 @@ const META: Record<string, CheckMeta> = {
   linux_session: { group: 'host' },
   sandbox: { group: 'host' },
   session: { group: 'host' },
+  locked_mode: { group: 'policy' },
 }
 
 /** X1: group, settings link and auto_fix on every check. */

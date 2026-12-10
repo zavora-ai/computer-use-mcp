@@ -155,7 +155,7 @@ prompts are normal setup requirements. Downloads is not guaranteed to bypass tho
 | Use app scripting | AppleScript/JXA on macOS, PowerShell on Windows, and bash or PowerShell on Linux. |
 | Manage desktop work | Target individual windows, switch focus, read/write the clipboard (text, an image, or files ready to paste) and inspect displays. Open a file, folder or link in a chosen app or its default one; read and set default apps, the keyboard input source and the sound devices; send notifications everywhere and, on macOS, read, open or dismiss the ones on screen (codes in them hidden); open a menu bar or tray icon and choose an item in its menu. |
 | Build agent hosts | Add persistent desktop sessions, verified workflows, an MCP App console, isolated browser contexts and supervised runtimes. |
-| Stay in control | A desktop status card (on by default on macOS and Windows; `COMPUTER_USE_STATUS_CARD=true` on Linux) shows what the agent is doing with Pause and Stop, and icons when the battery is low, the disk nearly full, the machine offline, hot or short of memory, and `ctrl+alt+escape` stops it. Moving the mouse or typing pauses the agent until you stop. A locked screen is refused by name, and the display stays awake while the agent works. Every audit record says who acted (principal, session and MCP client). Neither the card nor the agent's pointer appears in its screenshots (on Linux the card is painted out of them, and it reserves a strip of the desktop instead of floating on top). |
+| Stay in control | A desktop status card (on by default on macOS and Windows; `COMPUTER_USE_STATUS_CARD=true` on Linux) shows what the agent is doing with Pause and Stop, and icons when the battery is low, the disk nearly full, the machine offline, hot or short of memory, and `ctrl+alt+escape` stops it. Moving the mouse or typing pauses the agent until you stop. A locked screen is refused by name, and the display stays awake while the agent works (and is let go when the screen locks). With `COMPUTER_USE_ALLOW_LOCKED=true` and your consent on the card, scripts and file work can go on behind the lock; nothing ever unlocks it ([details](docs/WORKING-WHILE-LOCKED.md)). Every audit record says who acted (principal, session and MCP client). Neither the card nor the agent's pointer appears in its screenshots (on Linux the card is painted out of them, and it reserves a strip of the desktop instead of floating on top). |
 
 The default profile, **`desktop`**, exposes 42 tools on macOS: observation,
 coordinates, OCR for apps that draw their own UI, waits and the session target.
@@ -259,6 +259,7 @@ browser fixture. These live checks need their documented platform prerequisites.
 - [Architecture and platform support](docs/ARCHITECTURE.md)
 - [Sessions, Tasks, browser isolation and supervision](docs/STRATEGY.md)
 - [Token and interaction efficiency](docs/EFFICIENCY.md)
+- [Working while the screen is locked](docs/WORKING-WHILE-LOCKED.md)
 - [Security and reporting vulnerabilities](SECURITY.md)
 - [Report a bug or request a feature](https://github.com/zavora-ai/computer-use-mcp/issues)
 

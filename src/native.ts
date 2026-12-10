@@ -403,6 +403,8 @@ export interface NativeModule {
     offConsole: boolean
     backend: string
     detail?: string | null
+    /** 8.0.2: every signal that said locked (`cgsession`, `loginwindow_shield`, `wts_locked`, `logind`, `screensaver:...`, `locker:...`). */
+    signals?: string[]
   }
   holdDisplayAwake?(reason: string): boolean
   /** 7.7.0 (K7, Linux): the session type, compositor, and the window-list, capture and input backends in use. */

@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased
+
+Lock detection that fails closed, and locked mode: screen-free work behind the lock, opt-in, with the person's consent
+([spec](docs/specs/v8/locked-mode.md), [guide](docs/WORKING-WHILE-LOCKED.md)).
+
+- **The lock is read from more than one signal**, and any one says locked. macOS also looks for `loginwindow`'s lock
+  window in the public window list, beside the undocumented session flag that a rename would have turned into
+  "unlocked" (and HID input typed into the password field). Linux also asks the screen savers on the session bus
+  (`GetActive`; a service is asked only when running) and looks for a locker of the user's running (`i3lock`,
+  `swaylock` and six others): logind's `LockedHint` alone missed xss-lock, light-locker and xfce4-screensaver, so on
+  i3 or Xfce the server could type into the locker. Windows counts an unknown session state as locked.
+  `screen_locked` names the signals, and `control_status` has `screen`.
+- **An action stops when the screen locks during it**, as for Pause: the screen is read every 250 ms while an action
+  runs, so a batch of steps or strokes never goes on into the lock screen (`stopped_by: "screen_locked"`).
+- **Keep-awake lets go at the lock** on macOS and Windows, so a locked display is not kept lit, and Linux holds
+  nothing, because its inhibitors also stop the lock from coming.
+- **The Linux agent display is not refused by the person's lock**: no locker covers it.
+- **Locked mode** (`COMPUTER_USE_ALLOW_LOCKED=true`, `allowLocked`): lists `locked_mode`. The person agrees on the card
+  before locking (task, apps, end time, 60 minutes by default, `COMPUTER_USE_LOCKED_MAX_MINUTES` up to 480). Behind the
+  lock only scripts addressed to those apps (no UI scripting, activation or synthetic input, nothing that sends,
+  deletes, buys, posts or shares), file work except deleting, and the clipboard run; everything else is
+  `locked_route_unavailable`. It ends at unlock, at its time, when someone uses the keyboard or mouse while locked,
+  when the session closes, on Stop or on `disarm`; only the client that armed it works behind the lock. The card shows
+  what ran at unlock, the agent's next result carries `unlocked_summary`, audit records carry `behind_lock: true`, and
+  `doctor` has a `locked_mode` line. An administrator blocks it with a managed preference, a policy registry value or
+  a root-owned file under `/etc`. It never unlocks or touches the lock. Screen routes are admitted per OS build once
+  measured (`scripts/measure-locked.mjs`, written, not yet run; none is admitted).
+- Unit-tested against mock natives; the native signals were built on macOS 26.2 and read "unlocked" with no signal
+  there. The Linux and Windows native changes compile in CI and have not been run on those systems, and no lock was
+  taken on a real desktop.
+
 ## v8.0.0 (unreleased)
 
 8.0.0 is about handing work to an agent and taking it back. Replay what worked with a check on every step; a guide

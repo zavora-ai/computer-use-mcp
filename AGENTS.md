@@ -194,6 +194,32 @@ macOS); the condition must hold on two polls in a row, and a person's own pause 
 `COMPUTER_USE_AUTH_HANDOFF=off` (`authHandoff: false` for an embedding host) lifts the check, for an operator whose agent
 must sign in, such as a test account in a recorded tutorial. No tool argument lifts it.
 
+### Work behind the lock (8.0.2, opt-in)
+
+No system lets an agent click or type in a locked session: on macOS such input types into the lock screen's password
+field. `COMPUTER_USE_ALLOW_LOCKED=true` (`allowLocked: true`) lists `locked_mode`, which lets screen-free work go on
+behind the lock, with the person's consent:
+
+```typescript
+// Before the person locks: they confirm on the status card (task, apps, end time).
+await client.callTool('locked_mode', { action: 'arm', task: 'Count unread mail and write it to a file', apps: ['com.apple.mail'], until_minutes: 30 })
+// While locked: scripts addressed to those apps, file work and the clipboard run; the rest is locked_route_unavailable.
+await client.callTool('run_script', { language: 'applescript', script: 'tell application "Mail" to get unread count of inbox' })
+// At unlock the next result carries unlocked_summary; locked_mode {} shows the state.
+```
+
+A script that drives the screen (System Events, activate, synthetic keys) or that sends, deletes, buys, posts or shares
+is refused; so are deleting files, every click, key and capture, and anything aimed at the lock screen. Hold those for
+`ask_person` or `confirm_action`, which show when the person unlocks. It ends at unlock, at its time
+(`COMPUTER_USE_LOCKED_MAX_MINUTES`, default 60, at most 480), when someone uses the keyboard or mouse while locked, when
+the session closes, on Stop or on `disarm`; only the client that armed it works behind the lock, and audit records of
+its calls carry `behind_lock: true`. An administrator blocks it with a managed preference (`AllowLocked` = false in
+`ai.zavora.computer-use-mcp`), a policy value (`HKLM\SOFTWARE\Policies\Zavora\ComputerUseMcp`, `AllowLocked` = 0)
+or `/etc/computer-use-mcp/policy.json` (`{"allow_locked": false}`, root-owned). It never unlocks, never touches the
+password or the lock's settings, and never keeps the screen from locking. Screen routes (one window, keys to one app,
+accessibility actions) are admitted only on OS builds where `scripts/measure-locked.mjs` measured them; none is yet.
+[Working while the screen is locked](docs/WORKING-WHILE-LOCKED.md) has the detail and the separate-session options.
+
 ### Questions on the card, and ending the session (8.0)
 
 A question the agent would otherwise stop and ask in the conversation can go on the card, so the person answers
@@ -259,10 +285,16 @@ await client.callTool('ask_person', { question: 'Is the nose right?', timeout_ms
   person stops, and the card says "You took over". `COMPUTER_USE_TAKEOVER=false` turns this off, for a host that moves
   the mouse itself.
 - **A locked screen is refused by name.** Input and capture return `screen_locked`, `session_disconnected` (Remote
-  Desktop) or `secure_desktop` (Windows UAC and the lock screen) with what to do.
-- **The display stays awake** while the agent works on macOS and Windows, released after ten quiet minutes or when the
-  server stops (`COMPUTER_USE_KEEP_AWAKE=false` turns it off). Linux holds it through the desktop's inhibitor on the
-  session bus since 8.0 (`org.freedesktop.ScreenSaver`, else GNOME's session manager); written, not yet run on Linux.
+  Desktop) or `secure_desktop` (Windows UAC and the lock screen) with what to do. Since 8.0.2 the lock is read from
+  more than one signal and `screen_locked` names them (`signals`): on macOS also a `loginwindow` lock window on
+  screen, on Windows an unknown session state, on Linux also a screen saver on the session bus answering `GetActive`
+  and a known locker running (`i3lock`, `swaylock` and others), which logind's `LockedHint` alone missed. An action
+  in progress when the screen locks stops there, as for Pause. `control_status` shows `screen: {locked, since,
+  signals}`. The Linux agent display is not refused by the person's lock. See
+  [Working while the screen is locked](docs/WORKING-WHILE-LOCKED.md).
+- **The display stays awake** while the agent works on macOS and Windows, released after ten quiet minutes, when the
+  server stops, or (8.0.2) as soon as the screen locks (`COMPUTER_USE_KEEP_AWAKE=false` turns it off). Since 8.0.2 Linux
+  holds nothing: the inhibitors the desktop offers also stop the screen from locking.
 - **The pointer overlay** (`agent_pointer`) is never in a capture: `NSWindowSharingNone` on macOS,
   `WDA_EXCLUDEFROMCAPTURE` on Windows.
 
@@ -355,7 +387,9 @@ constant time.
 | `COMPUTER_USE_OPEN_SCHEMES` | 8.0: comma-separated link schemes `open_application {path}` may open besides web, mail, phone, maps and settings (`zoommtg,slack`). Other schemes are refused: an app's own scheme can make it act. |
 | `COMPUTER_USE_POINTER_MOTION` | 8.0: `glide` makes clicks, `click_text`, drags, scrolls and button presses travel from where the pointer is (eased, 1.5 px per ms, 120 to 600 ms) instead of jumping, for a person watching or a screen recording; `pointerMotion` for an embedding host. Default `jump`. |
 | `COMPUTER_USE_TAKEOVER` | 7.7: `false` stops deliberate physical input from pausing the agent (`taken_over`). On by default. |
-| `COMPUTER_USE_KEEP_AWAKE` | 7.7: `false` stops the server keeping the display awake while an agent works. |
+| `COMPUTER_USE_KEEP_AWAKE` | 7.7: `false` stops the server keeping the display awake while an agent works. 8.0.2: released when the screen locks; never held on Linux. |
+| `COMPUTER_USE_ALLOW_LOCKED` | 8.0.2: `true` lists `locked_mode`: screen-free work (scripts to the allowed apps, files, the clipboard) behind the lock, after the person agrees on the card. An administrator's block wins (see *Work behind the lock*). |
+| `COMPUTER_USE_LOCKED_MAX_MINUTES` | 8.0.2: the longest a locked-mode arm may last (default 60, at most 480). |
 | `COMPUTER_USE_HELPER_SERVE` | 7.7 (macOS): `false` starts the capture helper once per call instead of keeping one running. |
 | `COMPUTER_USE_STROKES` | 8.0: `true` lists the stroke tools (`mouse_strokes`, `measure_capture`, `stroke_loop`), as `strokes: true` does for an embedding host. Off by default: they are for brush work in apps that draw their own canvas, and add about 31,000 bytes to the tool list. |
 | `COMPUTER_USE_LIVE` | 7.8: `true` lists the live share tools (`live_watch`, `live_events`) on any server, as `live: true` does for an embedding host. Off by default: watching is for a host with a person in the loop. |
