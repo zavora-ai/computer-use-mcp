@@ -15,9 +15,8 @@
  * first refusal even when a working route existed, and reported success for clicks nothing had confirmed.
  */
 
-import { release as osRelease } from 'node:os'
 import { callMutates, getToolMeta } from '../tool-catalog.js'
-import { APP_PROTECTION_OVERRIDE_SETTINGS, hasAppProtectionOverride } from './macos-grants.js'
+import { APP_PROTECTION_OVERRIDE_SETTINGS, controlRemediation, hasAppProtectionOverride, screenRecordingRemediation } from './macos-grants.js'
 import type { ToolResult } from '../result.js'
 
 export type Effect = 'verified' | 'changed' | 'no_visible_change' | 'unverified'
@@ -36,7 +35,7 @@ export interface ActionContract {
   next_call?: NextCall
   /** 8.0: with `verify`, where the target changed and by how much (window points). */
   change?: Record<string, unknown>
-  /** 8.0: a likely reason an action changed nothing (macOS 27.3's per-app grant). */
+  /** 8.0: a likely reason an action changed nothing, or why it may be dropped (macOS 27.3's per-app grant). */
   possible_cause?: string
   /** 8.0: `type {check}`: whether the text was read back, and how. */
   check?: Record<string, unknown>
@@ -139,6 +138,8 @@ export function defaultContract(tool: string, args: Record<string, unknown>, pla
 interface RefusalAdvice {
   hint: string
   next?: (args: Record<string, unknown>, tool: string, payload: Record<string, unknown>) => NextCall | undefined
+  /** 8.0: what the person changes, for the running system (a macOS permission's pane moved twice in macOS 27). */
+  fix?: () => string | undefined
 }
 
 const wait = (seconds: number): NextCall => ({ tool: 'wait', arguments: { duration: seconds } })
@@ -283,8 +284,20 @@ export const REFUSALS: Readonly<Record<string, RefusalAdvice>> = {
     next: (args) => ({ tool: 'screenshot', arguments: targetArgs(args) }),
   },
   accessibility_permission_denied: {
-    hint: 'The host lacks the input permission (Accessibility; on macOS 27.3, System & App Protection Override, per app), so macOS discards its input. The person grants it, then restarts the host; doctor says where.',
+    hint: 'macOS refused this: the program it checks is not trusted for control, or (macOS 27.3) this app is not among those it may control. `fix` says what the person changes; then they restart the host.',
     next: () => ({ tool: 'doctor', arguments: { include_remediation: true } }),
+    fix: () => (process.platform === 'darwin' ? controlRemediation() : undefined),
+  },
+  // 8.0: the capture paths name Screen Recording when it is missing; macOS asks the person again about once a month.
+  screen_recording_permission_denied: {
+    hint: 'The program macOS checks may not record the screen, so the capture is empty or misses windows. `fix` says what the person changes; a grant that worked may need confirming again.',
+    next: () => ({ tool: 'doctor', arguments: { include_remediation: true } }),
+    fix: () => (process.platform === 'darwin' ? screenRecordingRemediation() : undefined),
+  },
+  screen_recording_denied: {
+    hint: 'The program macOS checks may not record the screen, so the capture is empty or misses windows. `fix` says what the person changes; a grant that worked may need confirming again.',
+    next: () => ({ tool: 'doctor', arguments: { include_remediation: true } }),
+    fix: () => (process.platform === 'darwin' ? screenRecordingRemediation() : undefined),
   },
   helper_busy: {
     hint: 'Another capture is running; this one gave up waiting. Retry in a moment.',
@@ -702,16 +715,19 @@ export function withRefusalAdvice(tool: string, args: Record<string, unknown>, r
     const { code } = classifyError(first && first.type === 'text' ? first.text.replace(/^Error:\s*/, '') : '')
     const advice = REFUSALS[code] ?? REFUSALS.tool_failed
     const next = safe(advice.next?.(args, tool, {}), available)
-    const { content, merged, message } = appendJsonBlock(result, { error: code, hint: clip(advice.hint), ...(next ? { next_call: next } : {}) })
+    const fix = advice.fix?.()
+    const { content, merged, message } = appendJsonBlock(result, { error: code, hint: clip(advice.hint), ...(fix ? { fix } : {}), ...(next ? { next_call: next } : {}) })
     return { ...result, content, structuredContent: { ...merged, message } }
   }
   const code = typeof payload.error === 'string' ? payload.error : 'tool_failed'
   const advice = REFUSALS[code] ?? REFUSALS.tool_failed
   const next = payload.next_call === undefined ? safe(advice.next?.(args, tool, payload), available) : undefined
+  const fix = payload.fix === undefined ? advice.fix?.() : undefined
   return rewriteJson(result, {
     ...payload,
     error: code,
     ...(payload.hint === undefined ? { hint: clip(advice.hint) } : {}),
+    ...(fix ? { fix } : {}),
     ...(next ? { next_call: next } : {}),
   })
 }
@@ -739,11 +755,17 @@ export function applyContract(
     contract.hint = EFFECT_HINTS[contract.effect] ?? base.hint
   }
   if (contract.hint) contract.hint = clip(contract.hint)
-  // 8.0: on macOS 27.3 the person chooses which apps the host may control, and input to an app not chosen is expected to
-  // be dropped. Not yet seen on a 27.3 machine, so an action that changed nothing names it as a possible cause.
-  if (contract.effect === 'no_visible_change' && platform === 'darwin' && appProtectionOverride()) {
+  // 8.0: on macOS 27.3 the person may allow the host only some apps (Choose Apps). Developers testing the betas saw input
+  // to an app not chosen dropped, and system-wide clicks, drags and scrolls dropped even to a chosen app, while
+  // `AXIsProcessTrusted` still said yes; not yet seen here on a 27.3 machine. When macOS says the host may not post
+  // events, every system-wide input carries the cause; otherwise an action that changed nothing does.
+  if (platform === 'darwin' && hasAppProtectionOverride()) {
     const app = typeof args.target_app === 'string' && args.target_app ? args.target_app : 'the target app'
-    contract.possible_cause = `On macOS 27.3 and later the host may control only the apps the person chose: ${APP_PROTECTION_OVERRIDE_SETTINGS} > Choose Apps. If ${app} is not there, macOS drops this input.`
+    if (contract.delivery === 'hid' && postingAllowed() === false) {
+      contract.possible_cause = `macOS says this host may not post events system-wide, as when it is allowed only some apps (${APP_PROTECTION_OVERRIDE_SETTINGS} > Choose Apps). On the 27.3 betas such clicks, drags and scrolls were dropped without an error, even to a chosen app, while accessibility actions and keys sent with delivery "pid" arrived. Prefer those, or ask the person to choose Override System Protections for the host.`
+    } else if (contract.effect === 'no_visible_change') {
+      contract.possible_cause = `On macOS 27.3 and later the host may control only the apps the person chose (${APP_PROTECTION_OVERRIDE_SETTINGS} > Choose Apps), and under Choose Apps the betas dropped clicks, drags and scrolls even to a chosen app. If ${app} is not chosen, or this was a click, drag or scroll, macOS may have dropped it.`
+    }
   }
   const next = safe(contract.next_call, available)
   if (next) contract.next_call = next
@@ -755,11 +777,24 @@ export function applyContract(
   return { ...rest, content, structuredContent: { message, ...merged } }
 }
 
-let darwinRelease: string | undefined
-/** Whether this Mac has the per-app automation grant; `COMPUTER_USE_TEST_DARWIN_RELEASE` stands in for os.release() in tests. */
-function appProtectionOverride(): boolean {
-  darwinRelease ??= osRelease()
-  return hasAppProtectionOverride(process.env.COMPUTER_USE_TEST_DARWIN_RELEASE ?? darwinRelease)
+let postEventProbe: (() => boolean | undefined) | undefined
+let postEventRead: { at: number; value: boolean | undefined } | undefined
+
+/** 8.0: the session supplies CGPreflightPostEventAccess (no prompt); it is read at most every 30 s. */
+export function setPostEventProbe(probe?: () => boolean | undefined): void {
+  postEventProbe = probe
+  postEventRead = undefined
+}
+
+function postingAllowed(): boolean | undefined {
+  if (!postEventProbe) return undefined
+  const now = Date.now()
+  if (!postEventRead || now - postEventRead.at > 30_000) {
+    let value: boolean | undefined
+    try { value = postEventProbe() } catch { value = undefined }
+    postEventRead = { at: now, value }
+  }
+  return postEventRead.value
 }
 
 const EFFECT_HINTS: Partial<Record<Effect, string>> = {

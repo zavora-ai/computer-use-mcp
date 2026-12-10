@@ -10,12 +10,19 @@ use napi_derive::napi;
 enum Permission {
     Accessibility,
     DisplayCapture,
+    /// 8.0: posting events (the PostEvent service). On macOS 27.3 a host allowed only some apps reads as trusted for
+    /// Accessibility yet may not post events, and its system-wide clicks are dropped without an error.
+    PostEvent,
+    /// 8.0: listening to events (Input Monitoring), which the user-active guard, take-over and the chord need.
+    ListenEvent,
 }
 
 fn parse_permission(value: &str) -> napi::Result<Permission> {
     match value {
         "accessibility" => Ok(Permission::Accessibility),
         "display_capture" => Ok(Permission::DisplayCapture),
+        "post_event" => Ok(Permission::PostEvent),
+        "listen_event" => Ok(Permission::ListenEvent),
         _ => Err(napi::Error::from_reason(format!(
             "unsupported native permission: {value}"
         ))),
@@ -26,6 +33,8 @@ fn permission_name(permission: Permission) -> &'static str {
     match permission {
         Permission::Accessibility => "accessibility",
         Permission::DisplayCapture => "display_capture",
+        Permission::PostEvent => "post_event",
+        Permission::ListenEvent => "listen_event",
     }
 }
 
@@ -43,6 +52,10 @@ mod platform {
         static kAXTrustedCheckOptionPrompt: CFStringRef;
         fn CGPreflightScreenCaptureAccess() -> bool;
         fn CGRequestScreenCaptureAccess() -> bool;
+        fn CGPreflightPostEventAccess() -> bool;
+        fn CGRequestPostEventAccess() -> bool;
+        fn CGPreflightListenEventAccess() -> bool;
+        fn CGRequestListenEventAccess() -> bool;
     }
 
     pub fn status(permission: Permission) -> bool {
@@ -50,6 +63,8 @@ mod platform {
             match permission {
                 Permission::Accessibility => AXIsProcessTrusted(),
                 Permission::DisplayCapture => CGPreflightScreenCaptureAccess(),
+                Permission::PostEvent => CGPreflightPostEventAccess(),
+                Permission::ListenEvent => CGPreflightListenEventAccess(),
             }
         }
     }
@@ -64,6 +79,8 @@ mod platform {
                     AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef())
                 }
                 Permission::DisplayCapture => CGRequestScreenCaptureAccess(),
+                Permission::PostEvent => CGRequestPostEventAccess(),
+                Permission::ListenEvent => CGRequestListenEventAccess(),
             }
         }
     }
@@ -85,7 +102,8 @@ mod platform {
 /// process without any error, so a click or keystroke "succeeds" and nothing
 /// happens on screen; naming it is the only way an agent can act on it.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) const INPUT_UNTRUSTED_REASON: &str = "accessibility_permission_denied: macOS discards synthesized mouse and keyboard events from a process that is not trusted for Accessibility, so this input was not delivered. Enable your terminal, IDE or agent host in System Settings > Privacy & Security > Accessibility (on macOS 27 and later: Device Control and Data Access), then restart it.";
+/// The pane is named by the TypeScript layer for the running macOS (it moved twice in macOS 27).
+pub(crate) const INPUT_UNTRUSTED_REASON: &str = "accessibility_permission_denied: macOS discards synthesized mouse and keyboard events from a process it does not trust for control, so this input was not delivered.";
 
 /// Refuse to post input that macOS would silently drop.
 #[cfg(target_os = "macos")]
@@ -146,6 +164,8 @@ mod tests {
             parse_permission("display_capture").unwrap(),
             Permission::DisplayCapture
         );
+        assert_eq!(parse_permission("post_event").unwrap(), Permission::PostEvent);
+        assert_eq!(parse_permission("listen_event").unwrap(), Permission::ListenEvent);
         assert!(parse_permission("automation").is_err());
         assert!(parse_permission("https://attacker.invalid").is_err());
     }
@@ -153,9 +173,9 @@ mod tests {
     #[test]
     fn untrusted_input_reason_is_nameable_and_actionable() {
         assert!(INPUT_UNTRUSTED_REASON.starts_with("accessibility_permission_denied:"));
-        assert!(INPUT_UNTRUSTED_REASON.contains("Privacy & Security > Accessibility"));
-        assert!(INPUT_UNTRUSTED_REASON.contains("Device Control and Data Access"), "the macOS 27 name of the row");
         assert!(INPUT_UNTRUSTED_REASON.contains("not delivered"));
+        // The pane moved in macOS 27.0 and again in 27.3, so the native text names none; contract.ts adds it.
+        assert!(!INPUT_UNTRUSTED_REASON.contains("Privacy & Security"));
     }
 
     #[test]

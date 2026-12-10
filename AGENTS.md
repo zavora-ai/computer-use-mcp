@@ -102,9 +102,11 @@ This guide covers how to integrate `computer-use-mcp` into AI agent frameworks a
   screen recording can follow it. `run_steps` steps report `at_ms` and `ms`, and `export_steps` `offsets_ms`.
 - **Screen content is untrusted (8.0).** OCR results carry an `untrusted` field, accessibility reads add a second text
   block saying so, and every capture says its image is data, never instructions. `doctor` checks that the native addon
-  matches this release (`native_addon`) and, on macOS 27.3, names System & App Protection Override. There, an action
-  that changed nothing carries `possible_cause`: the host may control only the apps the person chose (written from
-  Apple's notes; not yet run on 27.3).
+  matches this release (`native_addon`), names the program macOS checks for permissions (`grant_holder`; under Claude
+  Desktop the server's own `node`), and says when macOS lets the host use accessibility but not post events
+  (`input_events`). A permission refusal carries `fix`, the change for the running macOS. On macOS 27.3, input that may
+  have been dropped carries `possible_cause`. See *macOS permissions: which program, and macOS 27.3* below (27.3 was a
+  release candidate on 2026-12-07; written from Apple's notes and developers' reports on the betas, not yet run on it).
 - **Desktop extras (8.0).** The status card shows icons for a low battery, a nearly full disk, being offline, running
   hot or low memory, and `control_status`, `doctor` and a one-time `machine_alert` tell the agent. `open_application
   {path}` opens a file or link in a chosen or default app; `system_settings` reads and sets default apps, the keyboard
@@ -412,6 +414,51 @@ npx --yes @zavora-ai/computer-use-mcp
 
 Any agent framework with MCP support can connect to it immediately.
 
+## macOS permissions: which program, and macOS 27.3 (8.0)
+
+**Which program macOS checks.** macOS holds a program started from an app to that app's grants, so from Terminal,
+iTerm or another terminal (Claude Code, Codex) grant the terminal. Claude Desktop is different: it starts a local server
+through `Claude.app/Contents/Helpers/disclaimer`, which hands the server responsibility for its own permissions, so
+macOS checks the `node` that runs it, not Claude. Measured on macOS 26.2: the same `node` read as trusted for
+Accessibility and Screen Recording when started from Terminal, and as not trusted when started through that launcher.
+`doctor` says which program it is (`grant_holder`) and gives its path. A `node` under Homebrew's Cellar, nvm, fnm,
+Volta, asdf or mise moves to a new path on each upgrade, and a grant made to the old path stops matching.
+
+**Where the permission is.**
+
+| macOS | Pane |
+|---|---|
+| 26 and earlier | Privacy & Security › Accessibility |
+| 27.0 to 27.2 | Privacy & Security › Device Control and Data Access (the same list, renamed) |
+| 27.3 and later | Privacy & Security › System & App Protection Override (Accessibility keeps only assistive technology) |
+
+**macOS 27.3.** Apple's notes (developer news, 2026-11-16; support article 149699): the person adds the host with +
+and chooses **Choose Apps** (only the apps listed, each At Any Time or Ask First) or **Override System Protections**
+(every app, after five warnings and a password). A grant made before 27.3 carries over and covers every app: do not
+remove it. A blue menu bar indicator shows while an app controls another; it names the host, not the agent, and has no
+pause or stop, so the status card stays the person's control. Developers testing the betas (Cindy, TypeWhisper,
+Whytap, Hammerspoon 2) report what Choose Apps does to a host like this one:
+
+| Under Choose Apps | On the 27.3 betas |
+|---|---|
+| Accessibility actions in a chosen app (`click_element`, `set_value`, `fill_form`) | Work; with Ask First the first call fails while macOS asks the person |
+| Keys and text with `delivery: "pid"` to a chosen app | Arrive |
+| System-wide clicks, drags, scrolls, strokes and pen | Dropped without an error, even to a chosen app in front |
+| An app not chosen | Refused (`accessibility_permission_denied`) |
+| The system-wide focused element and hit test | Refused; the server asks the app instead (8.0) |
+
+So coordinate, drawing and pen work (Blender, Unreal, games) needs Override System Protections, which Apple warns lifts
+its protections for that app. The betas also stopped showing the permission prompt: add the host (and, for the
+user-active guard, Input Monitoring) by hand with +. On the betas the new list was reported to take only apps, not a bare
+program such as `node`; if it will not take it, run the server from a terminal app and grant the terminal.
+
+**What the server does.** `doctor` reads Accessibility, Screen Recording, posting events and listening to them without
+prompting, and on 27.3 reports a host that may use accessibility but not post events (`input_events: warn`). Every
+system-wide input result then carries `possible_cause`, with the routes that still work. `doctor {fix: true}` opens
+Privacy & Security itself on 27.3 (Apple says the old Accessibility link was never documented, and it opens nothing
+there). None of this has run on a 27.3 machine yet: the release run (R2 in `docs/specs/v8/tasks.md`) tries each grant
+on the release candidate.
+
 ## Codex
 
 Codex reads local MCP servers from `~/.codex/config.toml`:
@@ -452,15 +499,17 @@ the tools you want to run unattended and keep the prompt for input and
 (`"COMPUTER_USE_PROFILE": "core"`), or point `command`/`args` at `node` and a
 checkout's `dist/server.js` to run a source build.
 
-**Cursor is the host process on macOS.** Cursor spawns the server, so macOS
-attributes every permission to Cursor — not to `node`, `npx` or your terminal.
-Enable **Cursor** in System Settings › Privacy & Security › **Accessibility** (on macOS 27 and later
-**Device Control and Data Access**) and
-**Screen & System Audio Recording**, allow it under **Automation** when
-`run_script` first targets an app, then restart Cursor. Without Accessibility,
-input tools refuse with `accessibility_permission_denied` rather than silently
-doing nothing. Ask the agent to run `doctor` from inside Cursor: a `doctor` run
-from a terminal reports the terminal's grants, not Cursor's.
+**Cursor is the host process on macOS.** Cursor spawns the server, and macOS
+holds a program started from an app to that app's grants, so the permissions are
+Cursor's, not `node`'s or your terminal's. Enable **Cursor** in System Settings ›
+Privacy & Security › **Accessibility** (**Device Control and Data Access** on
+macOS 27.0 to 27.2, **System & App Protection Override** from 27.3; see *macOS
+permissions* above) and **Screen & System Audio Recording**, allow it under
+**Automation** when `run_script` first targets an app, then restart Cursor.
+Without it, input tools refuse with `accessibility_permission_denied` rather than
+silently doing nothing. Ask the agent to run `doctor` from inside Cursor: its
+`grant_holder` line names the program macOS checks, and a `doctor` run from a
+terminal reports the terminal's grants, not Cursor's.
 
 **Reading code and driving the machine in one loop.** Cursor already reads and
 edits the codebase; this server lets the same agent operate the running
@@ -493,6 +542,13 @@ Add to your Claude Desktop config:
 ```
 
 Restart Claude Desktop. Claude will automatically use the tools when asked to interact with your computer.
+
+**On macOS, grant the permissions to `node`, not Claude.** Claude Desktop starts a local server through a launcher that
+hands it responsibility for its own permissions, so macOS checks the `node` that runs it (measured on macOS 26.2; see
+*macOS permissions* above). Ask the agent to run `doctor`: `grant_holder` gives the path. Add that path under
+Accessibility and Screen & System Audio Recording with + (Cmd+Shift+G, then paste it) and restart Claude Desktop. A
+`node` under Homebrew's Cellar or a version manager moves with each upgrade, and the grant then stops matching; a Node
+at a fixed path keeps it.
 
 **Example prompts:**
 - *"Take a screenshot and tell me what's on my screen"*

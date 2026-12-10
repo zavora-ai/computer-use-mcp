@@ -48,8 +48,8 @@ extern "C" {
 }
 
 const AX_SUCCESS: AXError = 0;
-const AX_NOT_AUTHORIZED: AXError = -25211;
-const AX_API_DISABLED: AXError = -25212;
+// AXError.h: -25211 is kAXErrorAPIDisabled; -25212 (kAXErrorNoValue) is not a refusal.
+const AX_API_DISABLED: AXError = -25211;
 
 /// An accessibility element this code owns (released when dropped).
 struct Ax(AXUIElementRef);
@@ -187,10 +187,10 @@ impl Ax {
 }
 
 fn permission_error(error: AXError) -> bool {
-    error == AX_NOT_AUTHORIZED || error == AX_API_DISABLED
+    error == AX_API_DISABLED
 }
 
-const PERMISSION: &str = "accessibility_permission_denied: Grant Accessibility permission in System Settings > Privacy & Security > Accessibility (on macOS 27 and later: Device Control and Data Access)";
+const PERMISSION: &str = "accessibility_permission_denied: macOS refused this process the app's accessibility interface (kAXErrorAPIDisabled): the process macOS checks is not trusted for control, or on macOS 27.3 and later this app is not among the apps it may control.";
 
 fn nsstring(object: *mut Object) -> Option<String> {
     if object.is_null() {

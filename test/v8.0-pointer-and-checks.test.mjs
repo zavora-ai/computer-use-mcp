@@ -19,7 +19,8 @@ import { TargetStateController } from '../dist/session/target-state.js'
 import { SCREEN_TEXT_UNTRUSTED, withImageNote, withUntrustedNote } from '../dist/session/untrusted.js'
 import {
   APP_PROTECTION_OVERRIDE_SETTINGS, STALE_GRANT_FIX, accessibilityRemediation, expectedNativeFunctions,
-  hasAppProtectionOverride, macosVersion, runDoctor,
+  hasAppProtectionOverride, macosVersion, runDoctor, controlRemediation, controlSettings, findGrantHolder,
+  parseProcessTable, runningMacosVersion,
 } from '../dist/session/doctor.js'
 import { describeLoadedAddon } from '../dist/native.js'
 import { explainNativeKeyError } from '../dist/session/keys.js'
@@ -310,10 +311,55 @@ test('macOS versions come from the Darwin release, and 27.3 names the per-app gr
   assert.equal(hasAppProtectionOverride('26.2.0'), false)
   assert.equal(hasAppProtectionOverride('26.3.0'), true)
   assert.equal(hasAppProtectionOverride('27.0.0'), true)
-  assert.match(accessibilityRemediation('26.3.0'), new RegExp(APP_PROTECTION_OVERRIDE_SETTINGS))
-  assert.match(accessibilityRemediation('26.3.0'), /Choose Apps/)
-  assert.match(accessibilityRemediation('25.2.0'), /Accessibility/)
-  for (const release of ['25.2.0', '26.3.0']) assert.ok(accessibilityRemediation(release).endsWith(STALE_GRANT_FIX))
+  const terminal = { kind: 'app', name: 'Terminal', path: '/System/Applications/Utilities/Terminal.app' }
+  const newest = accessibilityRemediation('26.3.0', terminal)
+  assert.match(newest, new RegExp(APP_PROTECTION_OVERRIDE_SETTINGS))
+  assert.match(newest, /Choose Apps/)
+  // The betas dropped clicks, drags and scrolls under Choose Apps; a grant from before 27.3 must not be removed.
+  assert.match(newest, /Override System Protections/)
+  assert.match(newest, /listed from before macOS 27\.3, leave it/)
+  assert.match(newest, /remove it with − and add it again/)
+  assert.match(accessibilityRemediation('25.2.0', terminal), /Privacy & Security > Accessibility and switch on Terminal/)
+  assert.ok(accessibilityRemediation('25.2.0', terminal).endsWith(STALE_GRANT_FIX))
+  // macOS 27.0 to 27.2 call the same list Device Control and Data Access.
+  assert.match(controlRemediation({ major: 27, minor: 2 }, terminal), /Device Control and Data Access and switch on Terminal/)
+})
+
+test('8.0: the program macOS checks: the app above the server, or node itself under Claude Desktop', () => {
+  const claude = parseProcessTable([
+    ' 10 9 /opt/homebrew/Cellar/node/25.4.0/bin/node',
+    ' 9 8 /Applications/Claude.app/Contents/Helpers/disclaimer',
+    ' 8 1 /Applications/Claude.app/Contents/MacOS/Claude',
+  ].join('\n'))
+  const server = findGrantHolder(claude, 10, '/opt/homebrew/Cellar/node/25.4.0/bin/node')
+  assert.deepEqual(server, { kind: 'server', name: 'node', path: '/opt/homebrew/Cellar/node/25.4.0/bin/node', version_managed: true, launched_by: 'Claude' })
+  assert.match(accessibilityRemediation('25.2.0', server), /\/opt\/homebrew\/Cellar\/node\/25\.4\.0\/bin\/node/)
+  assert.match(accessibilityRemediation('25.2.0', server), /Cmd\+Shift\+G/)
+  assert.match(accessibilityRemediation('25.2.0', server), /changes when Node is upgraded/)
+  const cursor = parseProcessTable([
+    ' 20 19 /usr/local/bin/node',
+    ' 19 18 /Applications/Cursor.app/Contents/Frameworks/Cursor Helper (Plugin).app/Contents/MacOS/Cursor Helper (Plugin)',
+    ' 18 1 /Applications/Cursor.app/Contents/MacOS/Cursor',
+  ].join('\n'))
+  assert.deepEqual(findGrantHolder(cursor, 20, '/usr/local/bin/node'), { kind: 'app', name: 'Cursor', path: '/Applications/Cursor.app' })
+  const terminal = parseProcessTable(' 5 4 /bin/zsh\n 4 3 /usr/bin/login\n 3 1 /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal\n 6 5 /usr/local/bin/node')
+  assert.equal(findGrantHolder(terminal, 6, '/usr/local/bin/node').name, 'Terminal')
+  assert.equal(findGrantHolder([], 7, '/usr/local/bin/node').kind, 'server', 'no app above: the server itself')
+})
+
+test('8.0: the running macOS comes from its product version, and the pane follows it', () => {
+  const saved = process.env.COMPUTER_USE_TEST_MACOS_VERSION
+  try {
+    process.env.COMPUTER_USE_TEST_MACOS_VERSION = '27.3'
+    assert.deepEqual(runningMacosVersion(), { major: 27, minor: 3 })
+    assert.equal(controlSettings(), APP_PROTECTION_OVERRIDE_SETTINGS)
+    process.env.COMPUTER_USE_TEST_MACOS_VERSION = '27.2.1'
+    assert.match(controlSettings(), /Device Control and Data Access/)
+    process.env.COMPUTER_USE_TEST_MACOS_VERSION = '26.2'
+    assert.match(controlSettings(), /> Accessibility$/)
+  } finally {
+    if (saved === undefined) delete process.env.COMPUTER_USE_TEST_MACOS_VERSION; else process.env.COMPUTER_USE_TEST_MACOS_VERSION = saved
+  }
 })
 
 function doctorOptions(native, overrides = {}) {
@@ -349,6 +395,22 @@ test('doctor names macOS 27.3\'s grant and the stale-grant fix', async () => {
   assert.match(accessibility.remediation[0], /System & App Protection Override/)
   assert.match(accessibility.remediation[0], /remove it with − and add it again/)
   assert.match(result.checks.find(check => check.id === 'display_capture').remediation[0], /remove it with − and add it again/)
+})
+
+test('8.0: doctor says which program macOS checks, and a 27.3 grant that lets accessibility through but not events', async () => {
+  const server = { kind: 'server', name: 'node', path: '/opt/homebrew/Cellar/node/25.4.0/bin/node', version_managed: true, launched_by: 'Claude' }
+  const granted = { accessibility: true, display_capture: true, post_event: false, listen_event: false }
+  const native = doctorNative({ ...fullAddon, getNativePermissionStatus: permission => ({ supported: true, granted: granted[permission] }) })
+  const result = await runDoctor(doctorOptions(native, { grantHolder: server }))
+  const holder = result.checks.find(check => check.id === 'grant_holder')
+  assert.equal(holder.status, 'warn', 'a Node under Homebrew\'s Cellar moves on upgrade')
+  assert.match(holder.summary, /not Claude/)
+  const events = result.checks.find(check => check.id === 'input_events')
+  assert.equal(events.status, 'warn')
+  assert.match(events.summary, /Choose Apps/)
+  assert.deepEqual(events.details, { postEvent: false, listenEvent: false, accessibility: true })
+  const atTerminal = await runDoctor(doctorOptions(native, { grantHolder: { kind: 'app', name: 'Terminal', path: '/System/Applications/Utilities/Terminal.app' } }))
+  assert.equal(atTerminal.checks.find(check => check.id === 'grant_holder').status, 'pass')
 })
 
 test('doctor catches an addon older than this release', async () => {
@@ -448,4 +510,38 @@ test('8.0: set_target {motion} glides for that target only, and clearing the tar
   p.calls.length = 0
   await p.handler.handle('click', { coordinate: [200, 150] })
   assert.deepEqual(p.calls.slice(0, 2), [['move', 200, 150], ['click', 200, 150, 'left', 1]], 'cleared: back to jumping')
+})
+
+test('8.0: the focus and hit-test reads ask the app when the system-wide read gives nothing (macOS 27.3 partial grant)', async () => {
+  const { focusedElement, elementAt } = await import('../dist/session/focus-read.js')
+  const calls = []
+  const native = {
+    getFrontmostApp: () => ({ bundleId: 'com.apple.Safari', pid: 42 }),
+    getFocusedElement: (pid) => { calls.push(['focus', pid]); return pid === 42 ? { role: 'AXSecureTextField', sensitive: true } : null },
+    elementAtPoint: (x, y, pid) => { calls.push(['hit', pid]); return pid === 7 ? { role: 'AXButton', label: 'Send', pid: 7 } : null },
+  }
+  assert.equal(focusedElement(native, undefined, 'darwin').sensitive, true, 'the frontmost app is asked')
+  assert.deepEqual(calls, [['focus', undefined], ['focus', 42]])
+  assert.equal(elementAt(native, 1, 2, () => 7, 'darwin').label, 'Send', 'the target app is asked')
+  assert.equal(focusedElement(native, undefined, 'win32'), null, 'other systems keep the one read')
+  const refusing = { ...native, getFocusedElement: (pid) => { if (pid === undefined) throw new Error('accessibility_permission_denied: x'); return { role: 'AXTextField' } } }
+  assert.equal(focusedElement(refusing, 42, 'darwin').role, 'AXTextField', 'a refused system-wide read falls back too')
+  const none = { ...native, getFocusedElement: () => { throw new Error('accessibility_permission_denied: x') } }
+  assert.throws(() => focusedElement(none, 42, 'darwin'), /accessibility_permission_denied/, 'when both refuse, the refusal stands')
+})
+
+test('8.0: on macOS 27.3 doctor {fix} opens Privacy & Security itself, not the old Accessibility anchor', async () => {
+  const { annotateChecks } = await import('../dist/session/doctor-extra.js')
+  const saved = process.env.COMPUTER_USE_TEST_MACOS_VERSION
+  try {
+    const checks = [{ id: 'accessibility', status: 'fail', summary: '' }, { id: 'display_capture', status: 'fail', summary: '' }]
+    process.env.COMPUTER_USE_TEST_MACOS_VERSION = '27.3'
+    const newest = annotateChecks(checks, 'darwin')
+    assert.equal(newest[0].link, 'x-apple.systempreferences:com.apple.preference.security')
+    assert.match(newest[1].link, /Privacy_ScreenCapture$/)
+    process.env.COMPUTER_USE_TEST_MACOS_VERSION = '26.2'
+    assert.match(annotateChecks(checks, 'darwin')[0].link, /Privacy_Accessibility$/)
+  } finally {
+    if (saved === undefined) delete process.env.COMPUTER_USE_TEST_MACOS_VERSION; else process.env.COMPUTER_USE_TEST_MACOS_VERSION = saved
+  }
 })

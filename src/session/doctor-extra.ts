@@ -21,10 +21,18 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import type { DoctorCheck, DoctorStatus } from './doctor.js'
+import { hasAppProtectionOverride } from './macos-grants.js'
 
 export type CheckGroup = 'install' | 'permissions' | 'capture' | 'input' | 'accessibility' | 'person control' | 'policy' | 'host'
 
 const PANE = 'x-apple.systempreferences:com.apple.preference.security?'
+/**
+ * 8.0: on macOS 27.3 the control permission is System & App Protection Override, and Apple DTS says the
+ * `Privacy_Accessibility` anchor "has never been documented" and opens nothing there (Forums 857997); no anchor for the
+ * new pane is published. The top of Privacy & Security opens, and the remediation says where to go from it.
+ */
+const PRIVACY_TOP = 'x-apple.systempreferences:com.apple.preference.security'
+const CONTROL_CHECKS = new Set(['accessibility', 'input_events'])
 interface CheckMeta { group: CheckGroup; mac?: string; win?: string; autoFix?: boolean }
 const META: Record<string, CheckMeta> = {
   platform: { group: 'install' },
@@ -33,6 +41,8 @@ const META: Record<string, CheckMeta> = {
   display_capture: { group: 'permissions', mac: `${PANE}Privacy_ScreenCapture`, autoFix: true },
   clipboard: { group: 'input' },
   accessibility: { group: 'permissions', mac: `${PANE}Privacy_Accessibility`, autoFix: true },
+  input_events: { group: 'permissions', mac: `${PANE}Privacy_Accessibility`, autoFix: true },
+  grant_holder: { group: 'permissions' },
   ui_automation: { group: 'accessibility' },
   automation: { group: 'permissions', mac: `${PANE}Privacy_Automation`, autoFix: true },
   powershell: { group: 'host' },
@@ -62,7 +72,9 @@ const META: Record<string, CheckMeta> = {
 export function annotateChecks(checks: DoctorCheck[], platform: NodeJS.Platform): Array<DoctorCheck & { group: CheckGroup; link?: string; auto_fix?: boolean }> {
   return checks.map(check => {
     const meta = META[check.id] ?? { group: 'host' as const }
-    const link = platform === 'darwin' ? meta.mac : platform === 'win32' ? meta.win : undefined
+    const link = platform === 'darwin'
+      ? (CONTROL_CHECKS.has(check.id) && meta.mac && hasAppProtectionOverride() ? PRIVACY_TOP : meta.mac)
+      : platform === 'win32' ? meta.win : undefined
     const fixable = check.status !== 'pass' && check.status !== 'skip' && meta.autoFix === true && (link !== undefined || check.id === 'agent_helper')
     return { ...check, group: meta.group, ...(link ? { link } : {}), ...(fixable ? { auto_fix: true } : {}) }
   })

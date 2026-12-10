@@ -260,9 +260,12 @@ paused input (`handed_off`) and put its message on the card until `done`.
   they were stored as the agent's.
 - **Linux keeps the display awake** while an agent works, through the desktop's inhibitor on the session bus
   (`org.freedesktop.ScreenSaver`, else GNOME's session manager). Written and compiled; not yet run on Linux.
-- **On macOS 27.3, an action that changed nothing names the per-app grant.** The result carries `possible_cause`:
-  the host may control only the apps the person chose under System & App Protection Override > Choose Apps. Written
-  from Apple's notes; not yet run on 27.3.
+- **On macOS 27.3, input that may have been dropped says so.** Developers testing the 27.3 betas found that a host
+  allowed only some apps (System & App Protection Override > Choose Apps) still reads as trusted, yet its system-wide
+  clicks, drags and scrolls are dropped without an error, even to a chosen app. When macOS says the host may not post
+  events (`CGPreflightPostEventAccess`, read without a prompt), every such input result carries `possible_cause` with
+  the routes that still work (accessibility actions, keys with `delivery: "pid"`); otherwise an action that changed
+  nothing names the grant. Written from Apple's notes and those reports; not yet run on 27.3.
 - **`npm run test:blender`** runs the Blender-side tests (`test/blender-*.py`) in a background Blender, and
   **`scripts/live-v8-mac.mjs`** runs the 8.0 live checks on a Mac (doctor, skills over stdio, the HTTP body limit,
   scroll direction, glide, replay, the overlay pointer, the sign-in refusal, the card's keyboard, the Blender bridge).
@@ -652,11 +655,37 @@ on this Mac (macOS 26.2), and "written, not run" code that compiles for a platfo
   package leaves it out. The checked runtime uses the read-only bridge alone.
 - **`get_tool_guide`** sends work in an app with its own MCP server (Blender, Unreal) to that server first, and this
   one only for what it cannot do.
-- **macOS permission advice.** On macOS 27.3 and later `doctor` names System & App Protection Override and the apps to
-  choose under Choose Apps (Apple split Device Control and Data Access in 27.3 beta 2); written from Apple's notes, not
-  yet run on 27.3. Every macOS permission fix now also says to remove and re-add a host that is listed and switched on,
-  which is what an update or a re-sign can leave behind (gaps review P0-4). The `accessibility_permission_denied` hint
-  names both grants.
+- **macOS permission advice, by version and by program.** The control permission moved twice: Accessibility became
+  Device Control and Data Access in macOS 27.0 (the same list), and macOS 27.3 (release candidate 2026-12-07) splits it,
+  putting apps that control other apps under System & App Protection Override, for chosen apps (Choose Apps, each At
+  Any Time or Ask First) or for all of them (Override System Protections). The advice now names the pane for the
+  running macOS, read from its product version (before, 27.3 was inferred from the Darwin release), and the native
+  refusals name none. On 27.3 it says to keep a grant that carried over, that Choose Apps keeps accessibility actions
+  and keys but lost clicks, drags and scrolls on the betas, and that coordinate, drawing and pen work needs the
+  override. Every fix also says to remove and re-add a host that is listed and switched on (gaps review P0-4).
+  Permission refusals carry `fix`, the change for the running macOS; Screen Recording refusals
+  (`screen_recording_permission_denied`, `screen_recording_denied`) now have their own advice, with the monthly
+  re-confirmation. Written from Apple's notes (developer news 2026-11-16, support article 149699) and developers'
+  reports on the 27.3 betas; not yet run on 27.3.
+- **`doctor` names the program macOS checks (`grant_holder`).** From a terminal or Cursor that is the app; under Claude
+  Desktop it is the server's own `node`, because Claude starts local servers through
+  `Claude.app/Contents/Helpers/disclaimer`, which hands the server that responsibility. Measured on macOS 26.2: the same
+  `node` read as trusted for Accessibility and Screen Recording from Terminal and as not trusted through that launcher.
+  The README said the host app holds the grants "not `node`"; under Claude Desktop that was wrong. A `node` under
+  Homebrew's Cellar or a version manager is flagged, since its path, and the grant, change with each upgrade.
+- **`doctor` reads posting and listening to events (`input_events`),** without a prompt (`CGPreflightPostEventAccess`,
+  `CGPreflightListenEventAccess`), and on macOS 27.3 reports a host trusted for accessibility that may not post events.
+  Without Input Monitoring it says that taking over and the emergency chord are off as well as the user-active guard
+  (all three listen through one event tap). `doctor {fix: true}` opens Privacy & Security itself on 27.3, where Apple
+  says the old Accessibility link was never documented and opens nothing.
+- **Fixed: two accessibility error codes were swapped.** The addon took -25211 for "not authorized" and -25212 for "API
+  disabled"; the SDK's `AXError.h` defines -25211 as `kAXErrorAPIDisabled` and -25212 as `kAXErrorNoValue`. An
+  attribute with no value was therefore reported as `accessibility_permission_denied` on every macOS version, at nine
+  call sites. -25212 is no longer a refusal; -25211 is, and on 27.3 it is also how an app not chosen is refused.
+- **The sign-in check and the confirm-labels check ask the app when the system-wide read gives nothing.** Both read the
+  focused element or the element under the click from the system-wide accessibility element, which the 27.3 betas
+  refuse to a host allowed only some apps, and both then let the action through. They now ask the target or frontmost
+  app, which a per-app grant allows (`get_focused_element` does the same).
 - Eight tool descriptions (`doctor`, `zoom`, `read_window_text`, `wait_for_text`, `wait_for_stable`, `list_windows`,
   `get_tool_guide`, `control_status`) are shorter, to keep `desktop` under its 48,000-byte budget with the new parameters.
 - **`stroke_loop` covers a depth field in rows half a footprint apart.** In Blender 5.3, Draw passes one brush radius
