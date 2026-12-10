@@ -1,3 +1,4 @@
+import { focusedElement } from './focus-read.js'
 import type { AXElement, NativeModule, WindowRecord } from '../native.js'
 import { offThread } from './native-async.js'
 import { errJson, ok, okJson, platformUnsupported, type ToolResult } from '../result.js'
@@ -208,7 +209,7 @@ export async function handleAccessibilityTool(
     )))))
   }
   if (tool === 'get_focused_element') {
-    return withUntrustedNote(ok(JSON.stringify(sanitizeAccessibilityResult(native.getFocusedElement()))))
+    return withUntrustedNote(ok(JSON.stringify(sanitizeAccessibilityResult(focusedElement(native, undefined, context.platform ?? process.platform)))))
   }
   if (tool === 'find_element') {
     const role = typeof args.role === 'string' ? args.role : undefined

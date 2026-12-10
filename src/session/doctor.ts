@@ -1,5 +1,4 @@
 import { execFileSync as defaultExecFileSync } from 'node:child_process'
-import { release as osRelease } from 'node:os'
 import type { AddonInfo, NativeModule } from '../native.js'
 import { offThread } from './native-async.js'
 import type { SpawnBounded, SpawnResult } from './spawn.js'
@@ -7,26 +6,25 @@ import { utf8Env } from './input-handlers.js'
 import type { LegacyPolicyConfig } from './legacy-policy.js'
 
 /**
- * 7.7.0 (M6): macOS 27 renamed the Accessibility row in Privacy & Security to "Device Control and Data Access"
- * (Peekaboo 4.9.4 follows it). Both names are given until the new one is confirmed on a macOS 27 machine.
+ * The control permission's row, by macOS version: Accessibility, renamed Device Control and Data Access in 27.0 (Peekaboo
+ * #1071 read it from Settings' own strings), then split in 27.3 (see macos-grants.ts). `controlSettings()` gives the one
+ * for the running system.
  */
-export const ACCESSIBILITY_SETTINGS = 'System Settings > Privacy & Security > Accessibility (on macOS 27 and later: Device Control and Data Access)'
+export const ACCESSIBILITY_SETTINGS = 'System Settings > Privacy & Security > Accessibility (macOS 27.0 to 27.2: Device Control and Data Access; macOS 27.3 and later: System & App Protection Override)'
 
-/**
- * 8.0 (gaps review P0-4): a grant can be listed and switched on yet not match the app after an update or a re-sign, and
- * then macOS refuses the app as if it were off (Codex #18896 stayed open six months on this).
- */
-export const STALE_GRANT_FIX = 'If the host is already listed and switched on, remove it with − and add it again: an update can leave an entry that no longer matches the app.'
+export {
+  APP_PROTECTION_OVERRIDE_SETTINGS, STALE_GRANT_FIX, macosVersion, hasAppProtectionOverride, controlSettings,
+  controlRemediation, findGrantHolder, parseProcessTable, runningMacosVersion,
+} from './macos-grants.js'
+export type { GrantHolder } from './macos-grants.js'
+import {
+  controlRemediation, grantHolder, hasAppProtectionOverride, holderWords, inputMonitoringRemediation, macosVersion,
+  runningMacosVersion, screenRecordingRemediation, type GrantHolder,
+} from './macos-grants.js'
 
-export { APP_PROTECTION_OVERRIDE_SETTINGS, macosVersion, hasAppProtectionOverride } from './macos-grants.js'
-import { APP_PROTECTION_OVERRIDE_SETTINGS, hasAppProtectionOverride } from './macos-grants.js'
-
-/** What to tell the person to grant for input and the accessibility tree, on the running macOS. */
-export function accessibilityRemediation(darwinRelease: string = osRelease()): string {
-  if (hasAppProtectionOverride(darwinRelease)) {
-    return `Open ${APP_PROTECTION_OVERRIDE_SETTINGS}, switch on your terminal, IDE, or agent host, and under Choose Apps add each app the agent should control (At Any Time, or Ask First to be asked). Restart the host app afterwards. ${STALE_GRANT_FIX}`
-  }
-  return `Open ${ACCESSIBILITY_SETTINGS} and enable your terminal, IDE, or agent host. Restart the host app afterwards. ${STALE_GRANT_FIX}`
+/** What to tell the person to grant for input and the accessibility tree; a string is a Darwin release (tests). */
+export function accessibilityRemediation(darwinRelease?: string, holder?: GrantHolder): string {
+  return controlRemediation(darwinRelease ?? runningMacosVersion(), holder ?? grantHolder())
 }
 
 /**
@@ -56,7 +54,7 @@ export interface DoctorCheck {
  */
 function nativePermission(
   native: NativeModule,
-  permission: 'accessibility' | 'display_capture',
+  permission: 'accessibility' | 'display_capture' | 'post_event' | 'listen_event',
 ): { granted: boolean } | undefined {
   try {
     const status = native.getNativePermissionStatus?.(permission)
@@ -87,6 +85,8 @@ export async function runDoctor(options: {
   controlStatus?: () => Record<string, unknown>
   /** 8.0: the Darwin release (`os.release()`), to name the right macOS permission pane. */
   osRelease?: string
+  /** 8.0: which process macOS checks for this server's permissions (tests; else read from the parent chain). */
+  grantHolder?: GrantHolder | null
   /** 8.0: which native addon loaded and whether it matches this package. */
   addon?: () => AddonInfo | undefined
   /** 8.0 (desktop extras): the battery, the disk, the network, heat and memory, and what needs attention. */
@@ -106,7 +106,8 @@ export async function runDoctor(options: {
   const isWindows = platform === 'win32'
   const isLinux = platform === 'linux'
   const executeFile = options.execFileSync ?? defaultExecFileSync
-  const darwinRelease = options.osRelease ?? osRelease()
+  const macVersion = options.osRelease ? macosVersion(options.osRelease) : runningMacosVersion()
+  const holder = !isMacos ? undefined : options.grantHolder !== undefined ? options.grantHolder ?? undefined : grantHolder()
   const checks: DoctorCheck[] = []
   const add = (input: DoctorCheck) => {
     const check = { ...input }
@@ -178,14 +179,14 @@ export async function runDoctor(options: {
         ...(captureTrust ? { screenRecordingGranted: captureTrust.granted } : {}),
       },
       remediation: isMacos
-        ? [`Open System Settings > Privacy & Security > Screen & System Audio Recording and enable your terminal, IDE, or agent host. Restart the host app afterwards. ${STALE_GRANT_FIX}`]
+        ? [screenRecordingRemediation(holder)]
         : ['Run from an interactive desktop session. If using RDP/VMs, ensure Desktop Duplication or GDI capture is available.'],
     })
   } catch (error) {
     add({
       id: 'display_capture', status: 'fail', summary: failure(error),
       remediation: isMacos
-        ? [`Open System Settings > Privacy & Security > Screen & System Audio Recording and enable your terminal, IDE, or agent host. Restart the host app afterwards. ${STALE_GRANT_FIX}`]
+        ? [screenRecordingRemediation(holder)]
         : ['Run from an interactive desktop session. If using RDP/VMs, ensure Desktop Duplication or GDI capture is available.'],
     })
   }
@@ -236,18 +237,58 @@ export async function runDoctor(options: {
         ...(axTrust ? { accessibilityGranted: axTrust.granted } : {}),
       },
       remediation: isMacos
-        ? [accessibilityRemediation(darwinRelease)]
+        ? [controlRemediation(macVersion, holder)]
         : ['UI Automation is built into Windows. If controls are missing, run the agent at the same integrity level as the target app.'],
     })
   } catch (error) {
     add({
       id: isWindows ? 'ui_automation' : 'accessibility', status: 'fail', summary: failure(error),
       remediation: isMacos
-        ? [accessibilityRemediation(darwinRelease)]
+        ? [controlRemediation(macVersion, holder)]
         : ['Run the agent from an interactive desktop session and avoid crossing elevated/non-elevated integrity boundaries.'],
     })
   }
   if (isMacos) {
+    // 8.0: which program macOS checks for every permission above and below. Usually the app above the server; under
+    // Claude Desktop the server's own node (Claude starts it through a launcher that disclaims responsibility).
+    add({
+      id: 'grant_holder',
+      status: holder === undefined ? 'warn' : holder.kind === 'server' && holder.version_managed ? 'warn' : 'pass',
+      summary: holder === undefined
+        ? 'Could not tell which program macOS checks for this server\'s permissions.'
+        : holder.kind === 'app'
+          ? `macOS checks ${holder.name} for this server's permissions: grant them to ${holder.name}.`
+          : `macOS checks this server's own program, ${holder.path}, for its permissions${holder.launched_by ? `, not ${holder.launched_by}: ${holder.launched_by} starts it through a launcher that hands it that responsibility` : ''}.`
+            + (holder.version_managed ? ' That path changes when Node is upgraded, and a grant made to it then stops matching.' : ''),
+      ...(holder ? { details: { ...holder } } : {}),
+      remediation: [holder?.kind === 'server'
+        ? `Grant the permissions to ${holder.path} (add it with +, then Cmd+Shift+G and paste the path), or run the server from a terminal app and grant the terminal.${holder.version_managed ? ' A Node at a fixed path (not under Homebrew\'s Cellar or a version manager) keeps its grants across upgrades.' : ''}`
+        : 'Grant each permission to the app named here, then restart it.'],
+    })
+    // 8.0: posting events and listening to them are their own permissions. On macOS 27.3 a host allowed only some apps
+    // (Choose Apps) reads as trusted for Accessibility yet may not post events, and its clicks are dropped without an error.
+    const post = nativePermission(options.native, 'post_event')
+    const listen = nativePermission(options.native, 'listen_event')
+    if (post || listen) {
+      const limited = axTrust?.granted === true && post?.granted === false
+      add({
+        id: 'input_events',
+        status: limited ? 'warn' : post?.granted === false ? 'fail' : 'pass',
+        summary: limited
+          ? (hasAppProtectionOverride(macVersion)
+            ? 'macOS trusts this host for accessibility but not for posting events: it looks allowed only some apps (Choose Apps). On the 27.3 betas that dropped clicks, drags and scrolls without an error, even to a chosen app; accessibility actions and keys sent with delivery "pid" still reached the chosen apps.'
+            : 'macOS trusts this host for accessibility but says it may not post events, so clicks and keys may be dropped without an error.')
+          : post?.granted === false
+            ? 'macOS says this host may not post events: clicks and keys are refused.'
+            : 'macOS lets this host post events.',
+        details: {
+          ...(post ? { postEvent: post.granted } : {}),
+          ...(listen ? { listenEvent: listen.granted } : {}),
+          ...(axTrust ? { accessibility: axTrust.granted } : {}),
+        },
+        remediation: [controlRemediation(macVersion, holder)],
+      })
+    }
     const result = await options.runScript(
       'applescript', 'tell application "System Events" to count processes', 5_000,
     )
@@ -256,7 +297,11 @@ export async function runDoctor(options: {
       summary: result.code === 0
         ? 'System Events automation responded.'
         : (result.stderr || result.stdout || 'System Events automation did not respond.').trim(),
-      remediation: ['Open System Settings > Privacy & Security > Automation and allow your terminal, IDE, or agent host to control System Events and target apps when prompted.'],
+      remediation: [`Open System Settings > Privacy & Security > Automation and allow ${holderWords(holder)} to control System Events and the target apps when macOS asks.`
+        + (holder?.kind === 'server'
+          ? ' If macOS never asks, it refused without asking: a Node built with the hardened runtime and no Apple Events entitlement (the nodejs.org installer) cannot be granted Automation; run the server from a terminal app instead.'
+          : '')
+        + (hasAppProtectionOverride(macVersion) ? ' On macOS 27.3, scripting an app\'s interface through System Events also needs that app under System & App Protection Override.' : '')],
     })
   } else {
     add({ id: 'automation', status: 'skip', summary: 'macOS Automation permissions do not apply on Windows.' })
@@ -369,9 +414,12 @@ export async function runDoctor(options: {
             ? 'User-active guard disabled (COMPUTER_USE_USER_IDLE_MS=0).'
             : clock
               ? `Refusing focus changes and HID input within ${String(state.guard.thresholdMs)} ms of physical input (last input ${String(state.guard.msSinceInput)} ms ago).`
-              : 'The physical-input clock is unavailable, so the user-active guard cannot tell when the user is working and allows every call.',
+              : 'The physical-input clock is unavailable, so the user-active guard cannot tell when the user is working and allows every call'
+                + (isMacos ? '; taking over and the emergency chord listen through the same Input Monitoring grant and are off too.' : '.'),
           details: state.guard,
-          remediation: ['On macOS, enable your agent host in System Settings > Privacy & Security > Input Monitoring, then restart it. Set COMPUTER_USE_USER_IDLE_MS to tune the threshold (0 disables).'],
+          remediation: [isMacos
+            ? inputMonitoringRemediation(macVersion, holder)
+            : 'Set COMPUTER_USE_USER_IDLE_MS to tune the threshold (0 disables).'],
         })
       }
       if (isMacos) {

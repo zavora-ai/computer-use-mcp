@@ -43,8 +43,9 @@ type AXError = i32;
 type RawCFTypeRef = *const std::ffi::c_void;
 
 const K_AX_ERROR_SUCCESS: AXError = 0;
-const K_AX_ERROR_NOT_AUTHORIZED: AXError = -25211;
-const K_AX_ERROR_API_DISABLED: AXError = -25212;
+// AXError.h: -25211 is kAXErrorAPIDisabled (the process is not trusted, or on macOS 27.3 the app is not one it may
+// control) and -25212 is kAXErrorNoValue (an attribute with no value), which before 8.0 was misread as a refusal.
+const K_AX_ERROR_API_DISABLED: AXError = -25211;
 const K_AX_ERROR_ATTRIBUTE_UNSUPPORTED: AXError = -25205;
 const K_AX_ERROR_ACTION_UNSUPPORTED: AXError = -25206;
 
@@ -100,15 +101,15 @@ const K_AX_VALUE_CG_SIZE_TYPE: u32 = 2;
 
 fn ax_error_to_reason(err: AXError) -> String {
     match err {
-        K_AX_ERROR_NOT_AUTHORIZED | K_AX_ERROR_API_DISABLED => {
-            "accessibility_permission_denied: Grant Accessibility permission in System Settings > Privacy & Security > Accessibility (on macOS 27 and later: Device Control and Data Access)".to_string()
-        }
+        // The pane differs by macOS version (Accessibility; Device Control and Data Access on 27.0 to 27.2; System &
+        // App Protection Override from 27.3), so the TypeScript layer adds the one for the running system.
+        K_AX_ERROR_API_DISABLED => "accessibility_permission_denied: macOS refused this process the app's accessibility interface (kAXErrorAPIDisabled): the process macOS checks is not trusted for control, or on macOS 27.3 and later this app is not among the apps it may control.".to_string(),
         _ => format!("ax_error:{err}"),
     }
 }
 
 fn is_permission_error(err: AXError) -> bool {
-    err == K_AX_ERROR_NOT_AUTHORIZED || err == K_AX_ERROR_API_DISABLED
+    err == K_AX_ERROR_API_DISABLED
 }
 
 /// 7.7.0 (M1): how long one accessibility message may wait for the app. The system default is six seconds a message,
@@ -859,12 +860,22 @@ pub fn get_ui_tree(window_id: u32, max_depth: Option<i32>) -> napi::Result<serde
     Ok(node)
 }
 
-/// Return the currently focused AX element or null.
+/// Return the currently focused AX element or null. 8.0: with `pid`, the focused element of that app; without, the
+/// system-wide one, which macOS 27.3 refuses (kAXErrorCannotComplete) to a host allowed only some apps.
 #[napi]
-pub fn get_focused_element() -> napi::Result<serde_json::Value> {
-    let sys = unsafe { AXUIElementCreateSystemWide() };
+pub fn get_focused_element(pid: Option<i32>) -> napi::Result<serde_json::Value> {
+    let sys = unsafe {
+        match pid {
+            Some(pid) if pid > 0 => AXUIElementCreateApplication(pid),
+            _ => AXUIElementCreateSystemWide(),
+        }
+    };
     if sys.is_null() {
         return Ok(serde_json::Value::Null);
+    }
+    if pid.is_some() {
+        // A hung app would otherwise hold the sign-in check for the system default of six seconds.
+        unsafe { AXUIElementSetMessagingTimeout(sys, AX_MESSAGING_TIMEOUT_S) };
     }
 
     let key = CFString::new("AXFocusedUIElement");
@@ -903,9 +914,15 @@ pub fn get_focused_element() -> napi::Result<serde_json::Value> {
 /// 8.0: the accessibility element under a screen point (top-left screen points), or null: its role, label, value
 /// (none for a protected field), bounds and the pid of its app. Used to confirm a click on a labelled control
 /// (COMPUTER_USE_CONFIRM_LABELS) before it lands.
+/// 8.0: with `pid`, the hit test is asked of that app, for a host macOS 27.3 allows only some apps.
 #[napi]
-pub fn element_at_point(x: f64, y: f64) -> napi::Result<serde_json::Value> {
-    let sys = unsafe { AXUIElementCreateSystemWide() };
+pub fn element_at_point(x: f64, y: f64, pid: Option<i32>) -> napi::Result<serde_json::Value> {
+    let sys = unsafe {
+        match pid {
+            Some(pid) if pid > 0 => AXUIElementCreateApplication(pid),
+            _ => AXUIElementCreateSystemWide(),
+        }
+    };
     if sys.is_null() {
         return Ok(serde_json::Value::Null);
     }
@@ -1494,4 +1511,25 @@ pub fn press_menu_item(
 #[allow(dead_code)]
 fn _unused_cf_boolean() -> CFBoolean {
     CFBoolean::true_value()
+}
+
+#[cfg(test)]
+mod ax_error_tests {
+    use super::*;
+
+    // AXError.h (macOS 26.2 SDK): -25211 is kAXErrorAPIDisabled, -25212 is kAXErrorNoValue.
+    #[test]
+    fn only_api_disabled_is_a_refusal() {
+        assert!(is_permission_error(-25211));
+        assert!(!is_permission_error(-25212), "an attribute with no value is not a refusal");
+        assert!(!is_permission_error(-25204), "cannot-complete is not a refusal");
+    }
+
+    #[test]
+    fn the_refusal_names_no_pane() {
+        let reason = ax_error_to_reason(-25211);
+        assert!(reason.starts_with("accessibility_permission_denied:"));
+        assert!(!reason.contains("Privacy & Security"), "the pane moved twice in macOS 27; contract.ts names it");
+        assert_eq!(ax_error_to_reason(-25212), "ax_error:-25212");
+    }
 }

@@ -51,6 +51,7 @@ A call that would activate an app or post keyboard/mouse input within `COMPUTER_
 - **Never pass `force: true` unless the user asked for that action**
 - Every action reply carries `effect`: `verified` (read back), `changed` / `no_visible_change` (captured before and after, by pid delivery or `verify: true`), or `unverified` (sent, not confirmed: look with `read_window_text`, `wait_for_text` or a region `screenshot` before building on it). Every refusal carries `hint` and `next_call`, a read-only call that is always safe to run as is
 - The guard needs Input Monitoring for the host app; if `doctor` says the clock is unavailable, the guard allows everything, so be careful yourself
+- A result with `possible_cause` on macOS 27.3 means macOS may have dropped the input (a host allowed only some apps loses system-wide clicks, drags and scrolls): use accessibility actions and keys with `delivery: "pid"`, or tell the person what `doctor` says. A refusal's `fix` is the change the person makes; under Claude Desktop that is for `node`, not Claude
 
 ## Safety
 - Destructive: `process_kill`, filesystem delete/write/trash/empty_trash, registry set/delete, `run_script`, `system_settings run_shortcut`; Wi-Fi off and empty_trash ask the person first
