@@ -7,9 +7,9 @@ on a desktop. Computer Use MCP connects MCP-compatible agents to native tools on
 Use app scripting and accessibility controls when available, and screenshots,
 mouse and keyboard input when the interface requires them.
 
-**New in 8.0:** replay what worked with a check on every step; a guide mode that points and explains and acts on
-nothing; the person's turn at sign-in and verification screens; questions answered on the status card; the bundled
-skills served over MCP; and the MCP SDK 2.4 with its security fixes. Opt-in and experimental: brush tools and a
+**New in 8.0:** replay what worked with a check on every step; a guide mode, where the agent points and explains and
+the person does the work; the person's turn at sign-in and verification screens; questions answered on the status
+card; the bundled skills served over MCP; and the MCP SDK 2.4 with its security fixes. Opt-in and experimental: brush tools and a
 read-only Blender bridge with checked strokes. See the [CHANGELOG](CHANGELOG.md).
 
 For Blender brush work, see the [measured sculpting skill](skills/blender-sculpt/SKILL.md), the [eyelid and flank benchmarks](benchmarks/sculpt/README.md), and the [scored meshes and live trial results](docs/reviews/2026-11-28-verified-sculpting.md).
