@@ -62,7 +62,7 @@ test('a first run verifies every node and saves the tree; a replay runs it again
     assert.equal(first.finished, true)
     assert.deepEqual([first.verified, first.of], [3, 3])
     assert.ok(first.ran.every(node => node.replayed === false), 'the first run verifies')
-    assert.equal(statSync(join(dir, 'ledger.tree.json')).mode & 0o777, 0o600, 'kept owner-only')
+    if (process.platform !== 'win32') assert.equal(statSync(join(dir, 'ledger.tree.json')).mode & 0o777, 0o600, 'kept owner-only')
     const status = payload(await client.callTool('tree_status', { name: 'ledger' }))
     assert.deepEqual(status.nodes.map(node => node.verified), [true, true, true])
     assert.equal(status.last_run.finished, true)

@@ -102,7 +102,7 @@ test('retention deletes this server\'s old recordings and nothing else', () => {
   assert.deepEqual(pruneRecordings(dir, 0), [], '0 keeps everything')
 })
 
-test('a window recording: the card says so; actions become chapters; stop returns the file', async () => {
+test('a window recording: the card says so; actions become chapters; stop returns the file', { skip: process.platform !== 'darwin' && 'macOS only' }, async () => {
   const { dir, cardDir, control, log, recorder } = setup()
   const client = await connectInProcess(createComputerUseServer({ native: fakeNative(), profile: 'full', disableSessionLock: true, operatorControl: control, screenRecorder: recorder, skills: false }))
   try {
@@ -128,7 +128,7 @@ test('a window recording: the card says so; actions become chapters; stop return
   } finally { await client.close() }
 })
 
-test('a display recording leaves the credential managers out; their windows are refused', async () => {
+test('a display recording leaves the credential managers out; their windows are refused', { skip: process.platform !== 'darwin' && 'macOS only' }, async () => {
   const { control, log, recorder } = setup()
   const client = await connectInProcess(createComputerUseServer({ native: fakeNative(), profile: 'full', disableSessionLock: true, operatorControl: control, screenRecorder: recorder, skills: false }))
   try {
@@ -144,7 +144,7 @@ test('a display recording leaves the credential managers out; their windows are 
   } finally { await client.close() }
 })
 
-test('the card\'s Pause pauses the recording and the agent cannot lift it; Resume resumes; Stop ends it', async () => {
+test('the card\'s Pause pauses the recording and the agent cannot lift it; Resume resumes; Stop ends it', { skip: process.platform !== 'darwin' && 'macOS only' }, async () => {
   const { control, log, recorder } = setup()
   const client = await connectInProcess(createComputerUseServer({ native: fakeNative(), profile: 'full', disableSessionLock: true, operatorControl: control, screenRecorder: recorder, skills: false }))
   try {
@@ -169,7 +169,7 @@ test('the card\'s Pause pauses the recording and the agent cannot lift it; Resum
   } finally { await client.close() }
 })
 
-test('a recorder that cannot record is refused by name', async () => {
+test('a recorder that cannot record is refused by name', { skip: process.platform !== 'darwin' && 'macOS only' }, async () => {
   const { control, recorder } = setup({ fail: 'screen_recording_denied' })
   const client = await connectInProcess(createComputerUseServer({ native: fakeNative(), profile: 'full', disableSessionLock: true, operatorControl: control, screenRecorder: recorder, skills: false }))
   try {

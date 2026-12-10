@@ -10,7 +10,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { posix } from 'node:path'
 import type { NativeModule } from '../native.js'
 import type { SpawnBounded } from './spawn.js'
 import { windowsPowerShellArgs } from './admin-handlers.js'
@@ -175,7 +175,7 @@ function linuxDefaultApps(context: DefaultAppsContext): DefaultAppsBackend {
     throw new Error('unknown_type: on Linux name a file extension (pdf), a MIME type (application/pdf) or a link scheme (mailto:).')
   }
   const dataDirs = (env.XDG_DATA_DIRS || '/usr/local/share:/usr/share').split(':')
-  const caches = () => [join(env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'applications', 'mimeinfo.cache'), ...dataDirs.map(dir => join(dir, 'applications', 'mimeinfo.cache'))].map(readText)
+  const caches = () => [posix.join(env.XDG_DATA_HOME || posix.join(homedir(), '.local', 'share'), 'applications', 'mimeinfo.cache'), ...dataDirs.map(dir => posix.join(dir, 'applications', 'mimeinfo.cache'))].map(readText)
   return {
     async read(type) {
       const mime = mimeOf(type)

@@ -176,7 +176,7 @@ test('save, move, apply: windows go back to the same place on the same display; 
     const saved = payload(await client.callTool('arrange_windows', { save: 'desk', apps: ['org.blenderfoundation.blender', 'com.tinyspeck.slackmacgap'] }))
     assert.equal(saved.saved, 'desk')
     assert.equal(saved.windows.length, 2)
-    assert.equal(statSync(saved.path).mode & 0o777, 0o600, 'owner-only')
+    if (process.platform !== 'win32') assert.equal(statSync(saved.path).mode & 0o777, 0o600, 'owner-only')
     const file = JSON.parse(readFileSync(saved.path, 'utf8'))
     assert.deepEqual(file.windows.find(window => window.app === 'com.tinyspeck.slackmacgap').display, 1, 'Slack was on the external display')
 

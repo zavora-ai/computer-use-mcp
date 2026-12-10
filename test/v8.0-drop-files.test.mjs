@@ -49,7 +49,7 @@ function fakeSource(native, operation = 'copy') {
   }
 }
 
-test('drop_files: the drag starts on the source panel and ends on the target; the result says what it did', async () => {
+test('drop_files: the drag starts on the source panel and ends on the target; the result says what it did', { skip: process.platform !== 'darwin' && 'macOS only' }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'drop-'))
   const file = join(dir, 'invoice.pdf'); writeFileSync(file, 'pdf')
   const native = fakeNative()
@@ -68,7 +68,7 @@ test('drop_files: the drag starts on the source panel and ends on the target; th
   } finally { await client.close() }
 })
 
-test('drop_files: a target that takes nothing is drop_refused; a missing file and a relative path are refused first', async () => {
+test('drop_files: a target that takes nothing is drop_refused; a missing file and a relative path are refused first', { skip: process.platform !== 'darwin' && 'macOS only' }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'drop-'))
   const file = join(dir, 'a.txt'); writeFileSync(file, 'a')
   const native = fakeNative()
@@ -82,7 +82,7 @@ test('drop_files: a target that takes nothing is drop_refused; a missing file an
   } finally { await client.close() }
 })
 
-test('drop_files: a path outside COMPUTER_USE_FS_ROOTS is refused before it is looked at', async () => {
+test('drop_files: a path outside COMPUTER_USE_FS_ROOTS is refused before it is looked at', { skip: process.platform !== 'darwin' && 'macOS only' }, async () => {
   const inside = mkdtempSync(join(tmpdir(), 'drop-in-'))
   const outside = mkdtempSync(join(tmpdir(), 'drop-out-'))
   const native = fakeNative()

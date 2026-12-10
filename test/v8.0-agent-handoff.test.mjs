@@ -38,7 +38,7 @@ test('the record: an offer refuses everyone until claimed; a named offer is only
   const c = new AgentHandOff({ path, self: () => ({ pid: 3, session: 'other' }), alive: pid => alive.has(pid) })
   assert.equal(a.refusal('click'), undefined, 'no record: everyone acts')
   assert.equal(a.offer('Claude Desktop', 'Attach the report').ok, true)
-  assert.equal(statSync(path).mode & 0o777, 0o600)
+  if (process.platform !== 'win32') assert.equal(statSync(path).mode & 0o777, 0o600, 'owner-only (no POSIX modes on Windows)')
   assert.equal(a.refusal('click').error, 'desktop_handed_off')
   assert.equal(b.refusal('click').error, 'desktop_handed_off')
   assert.equal(c.claim(['other']).error, 'handoff_not_for_you')

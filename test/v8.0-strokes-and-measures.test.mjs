@@ -135,8 +135,10 @@ test('the stroke tools are an opt-in group: off, they are neither listed nor cal
   const on = await connectInProcess(createComputerUseServer({ native: fakeNative(), profile: 'desktop', disableSessionLock: true, strokes: true }))
   try {
     const tools = await on.listTools()
-    for (const name of ['mouse_strokes', 'measure_capture', 'stroke_loop']) assert.ok(tools.some(t => t.name === name), name)
-    assert.equal(tools.find(t => t.name === 'measure_capture').annotations.readOnlyHint, true)
+    // measure_capture and stroke_loop are macOS only; mouse_strokes is on every platform.
+    const listed = process.platform === 'darwin' ? ['mouse_strokes', 'measure_capture', 'stroke_loop'] : ['mouse_strokes']
+    for (const name of listed) assert.ok(tools.some(t => t.name === name), name)
+    if (process.platform === 'darwin') assert.equal(tools.find(t => t.name === 'measure_capture').annotations.readOnlyHint, true)
     assert.ok(tools.find(t => t.name === 'run_steps').inputSchema.properties.steps.items.properties.tool.enum.includes('mouse_strokes'))
   } finally { await on.close() }
 })
@@ -363,7 +365,7 @@ test('the loop converges on a simulated shape, corrects its gain, and says when 
   assert.equal(stopped.payload.error, 'aborted')
 })
 
-test('through the server: stroke_loop measures, strokes and stops; a step is checked on a measured number and on where it changed', async () => {
+test('through the server: stroke_loop measures, strokes and stops; a step is checked on a measured number and on where it changed', { skip: process.platform !== 'darwin' && 'macOS only' }, async () => {
   const native = fakeNative({ mousePress: (...a) => native.calls.push(['press', a]), mouseDragTo: () => {}, mouseRelease: (...a) => native.calls.push(['release', a]) })
   // the shape reaches 8 points further each time strokes have been made
   let reach = 70
@@ -415,7 +417,7 @@ test('through the server: stroke_loop measures, strokes and stops; a step is che
   } finally { await client.close(); control.close() }
 })
 
-test('click_text appeared: only what the step before made appear is read, and a line that is the text beats one that contains it', async () => {
+test('click_text appeared: only what the step before made appear is read, and a line that is the text beats one that contains it', { skip: process.platform !== 'darwin' && 'macOS only' }, async () => {
   const native = fakeNative()
   // "Plane" is the viewport's own label near the top, and an item of the menu that opens lower down
   const lines = [{ text: 'Plane', confidence: 1, box: { x: 60, y: 40, w: 50, h: 14 } }, { text: 'Plane Track', confidence: 1, box: { x: 300, y: 280, w: 90, h: 14 } }, { text: 'Plane', confidence: 1, box: { x: 300, y: 300, w: 50, h: 14 } }]

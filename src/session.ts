@@ -411,7 +411,7 @@ export function createSession(opts: SessionOptions = {}): Session {
     : opts.macosHelper ?? (process.platform === 'darwin' && opts.native == null ? createMacosHelper({ masks: (target, signal) => secretFieldRects(target, signal) }) : undefined)
   const pidStore = opts.pidDeliveryStore ?? new PidDeliveryStore(opts.native == null ? defaultPidDeliveryPath() : undefined)
   // 8.0 (B3): on the agent's own display the person's input is not activity the agent must wait for.
-  const baseGuard = opts.userActivityGuard ?? createUserActivityGuard({ native: n })
+  const baseGuard = opts.userActivityGuard ?? createUserActivityGuard({ native: n, ...(opts.platform ? { platform: opts.platform } : {}) })
   const userGuard: typeof baseGuard = {
     activity: () => baseGuard.activity(),
     check: action => {

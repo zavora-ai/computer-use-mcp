@@ -69,15 +69,15 @@ export function linuxBattery(read: (file: string) => string | undefined, list: (
   let battery: BatteryReading | null = null
   let mains: boolean | undefined
   for (const name of supplies) {
-    const type = read(path.join(root, name, 'type'))?.trim()
-    if (type === 'Mains') { const online = read(path.join(root, name, 'online'))?.trim(); if (online !== undefined) mains = online === '1' || (mains ?? false) }
+    const type = read(path.posix.join(root, name, 'type'))?.trim()
+    if (type === 'Mains') { const online = read(path.posix.join(root, name, 'online'))?.trim(); if (online !== undefined) mains = online === '1' || (mains ?? false) }
     if (type !== 'Battery' || battery) continue
-    if (read(path.join(root, name, 'present'))?.trim() === '0') continue
-    const capacity = Number(read(path.join(root, name, 'capacity'))?.trim())
-    const status = read(path.join(root, name, 'status'))?.trim() ?? ''
+    if (read(path.posix.join(root, name, 'present'))?.trim() === '0') continue
+    const capacity = Number(read(path.posix.join(root, name, 'capacity'))?.trim())
+    const status = read(path.posix.join(root, name, 'status'))?.trim() ?? ''
     // energy_now / power_now (µWh, µW) give the time left when discharging.
-    const energy = Number(read(path.join(root, name, 'energy_now'))?.trim())
-    const power = Number(read(path.join(root, name, 'power_now'))?.trim())
+    const energy = Number(read(path.posix.join(root, name, 'energy_now'))?.trim())
+    const power = Number(read(path.posix.join(root, name, 'power_now'))?.trim())
     const discharging = status === 'Discharging'
     battery = {
       percent: Number.isFinite(capacity) ? capacity : null,
