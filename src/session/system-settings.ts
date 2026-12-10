@@ -11,7 +11,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { randomBytes } from 'node:crypto'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileUrlToPath, posixPathToFileUrl } from './file-url.js'
 import type { SpawnBounded } from './spawn.js'
 import type { NativeModule } from '../native.js'
 import { plainPowerShellError, windowsPowerShellArgs } from './admin-handlers.js'
@@ -680,7 +680,7 @@ function linuxSettings(context: SettingsContext): SettingsBackend {
       if (kind === 'gnome') {
         values.dark_mode = gsettingsValue((await run('gsettings', ['get', 'org.gnome.desktop.interface', 'color-scheme'])).stdout) === 'prefer-dark'
         const uri = gsettingsValue((await run('gsettings', ['get', 'org.gnome.desktop.background', 'picture-uri'])).stdout)
-        try { values.wallpaper = uri.startsWith('file:') ? fileURLToPath(uri) : uri || null } catch { values.wallpaper = uri || null }
+        values.wallpaper = (uri.startsWith('file:') ? fileUrlToPath(uri, 'linux') : undefined) ?? (uri || null)
         values.do_not_disturb = gsettingsValue((await run('gsettings', ['get', 'org.gnome.desktop.notifications', 'show-banners'])).stdout) === 'false'
       } else if (kind === 'kde') {
         const scheme = await kread('kdeglobals', 'General', 'ColorScheme')
@@ -779,7 +779,7 @@ function linuxSettings(context: SettingsContext): SettingsBackend {
         case 'wallpaper': {
           const file = String(value)
           if (kind === 'gnome') {
-            const uri = pathToFileURL(file).href
+            const uri = posixPathToFileUrl(file)
             const first = await run('gsettings', ['set', 'org.gnome.desktop.background', 'picture-uri', uri])
             if (first.code !== 0) return ok(first, 'gsettings')
             await run('gsettings', ['set', 'org.gnome.desktop.background', 'picture-uri-dark', uri])

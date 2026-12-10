@@ -170,7 +170,7 @@ test('a checked stroke paused mid-gesture says it started and what it moved', as
   } finally { await client.close(); await blender.close(); control.close?.() }
 })
 
-test('stroke_loop with blender_depth converges on the bridge reading, verified', async () => {
+test('stroke_loop with blender_depth converges on the bridge reading, verified', { skip: process.platform !== 'darwin' && 'macOS only' }, async () => {
   const blender = await fakeBlender({ level: 0.2, stroke: world => { world.level = Math.min(1, world.level + 0.3); world.moved.intended += 0.05 } })
   const client = await connect(blender)
   try {
@@ -187,7 +187,7 @@ test('stroke_loop with blender_depth converges on the bridge reading, verified',
   } finally { await client.close(); await blender.close() }
 })
 
-test('stroke_loop ends with its rounds when an undo does not restore the surface', async () => {
+test('stroke_loop ends with its rounds when an undo does not restore the surface', { skip: process.platform !== 'darwin' && 'macOS only' }, async () => {
   // Each stroke moves the surface away from the target, so the round is worse and is undone; the undo does nothing.
   const blender = await fakeBlender({ level: 0.6, undoWorks: false, stroke: world => { world.level -= 0.3; world.moved.intended += 0.05 } })
   const client = await connect(blender)

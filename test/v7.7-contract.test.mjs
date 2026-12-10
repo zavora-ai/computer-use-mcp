@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createSession } from '../dist/session.js'
-import { REFUSALS, HINT_MAX, applyContract, classifyError, defaultContract } from '../dist/session/contract.js'
+import { REFUSALS, HINT_MAX, applyContract, classifyError, defaultContract, setPostEventProbe, withRefusalAdvice } from '../dist/session/contract.js'
 import { callMutates, getToolMeta } from '../dist/tool-catalog.js'
 
 const win = { windowId: 1, pid: 100, bundleId: 'com.example.app', title: 'Doc', bounds: { x: 100, y: 100, width: 800, height: 600 }, isOnScreen: true, isFocused: true, layer: 0 }
@@ -129,7 +129,8 @@ test('8.0: on macOS 27.3 an action that changed nothing names the per-app grant 
     const result = { content: [{ type: 'text', text: JSON.stringify({ ok: true }) }], contract: { effect: 'no_visible_change' } }
     process.env.COMPUTER_USE_TEST_DARWIN_RELEASE = '26.3.0' // macOS 27.3
     const newer = JSON.parse(applyContract('click', { coordinate: [1, 1], target_app: 'com.apple.Notes' }, result, 'darwin').content[0].text)
-    assert.match(newer.possible_cause, /Choose Apps\. If com\.apple\.Notes is not there/)
+    assert.match(newer.possible_cause, /Choose Apps\), and under Choose Apps the betas dropped clicks/)
+    assert.match(newer.possible_cause, /If com\.apple\.Notes is not chosen/)
     process.env.COMPUTER_USE_TEST_DARWIN_RELEASE = '25.2.0' // macOS 26.2
     const older = JSON.parse(applyContract('click', { coordinate: [1, 1], target_app: 'com.apple.Notes' }, result, 'darwin').content[0].text)
     assert.equal(older.possible_cause, undefined)
@@ -138,4 +139,38 @@ test('8.0: on macOS 27.3 an action that changed nothing names the per-app grant 
   } finally {
     if (saved === undefined) delete process.env.COMPUTER_USE_TEST_DARWIN_RELEASE; else process.env.COMPUTER_USE_TEST_DARWIN_RELEASE = saved
   }
+})
+
+test('8.0: on macOS 27.3, when macOS says the host may not post events, every system-wide input names the cause', () => {
+  const saved = process.env.COMPUTER_USE_TEST_DARWIN_RELEASE
+  try {
+    process.env.COMPUTER_USE_TEST_DARWIN_RELEASE = '26.3.0' // macOS 27.3
+    setPostEventProbe(() => false)
+    const result = { content: [{ type: 'text', text: JSON.stringify({ ok: true }) }] }
+    const hid = JSON.parse(applyContract('click', { coordinate: [1, 1] }, result, 'darwin').content[0].text)
+    assert.equal(hid.effect, 'unverified')
+    assert.match(hid.possible_cause, /may not post events system-wide/)
+    const pid = JSON.parse(applyContract('key', { text: 'a', delivery: 'pid', target_app: 'com.apple.TextEdit' }, result, 'darwin').content[0].text)
+    assert.equal(pid.possible_cause, undefined, 'keys sent to the process still arrived on the betas')
+    setPostEventProbe(() => true)
+    const allowed = JSON.parse(applyContract('click', { coordinate: [1, 1] }, result, 'darwin').content[0].text)
+    assert.equal(allowed.possible_cause, undefined)
+  } finally {
+    setPostEventProbe(undefined)
+    if (saved === undefined) delete process.env.COMPUTER_USE_TEST_DARWIN_RELEASE; else process.env.COMPUTER_USE_TEST_DARWIN_RELEASE = saved
+  }
+})
+
+test('8.0: permission refusals carry the fix for this macOS, and Screen Recording has its own', { skip: process.platform !== 'darwin' }, () => {
+  const refused = (code) => JSON.parse(withRefusalAdvice('click', {}, { isError: true, content: [{ type: 'text', text: JSON.stringify({ error: code, message: 'x' }) }] }).content[0].text)
+  const control = refused('accessibility_permission_denied')
+  assert.match(control.fix, /System Settings > Privacy & Security >/)
+  assert.equal(control.next_call.tool, 'doctor')
+  for (const code of ['screen_recording_permission_denied', 'screen_recording_denied']) {
+    const capture = refused(code)
+    assert.equal(capture.error, code)
+    assert.match(capture.fix, /Screen & System Audio Recording/)
+    assert.match(capture.fix, /about once a month/)
+  }
+  assert.equal(classifyError('screen_recording_permission_denied: Screen Recording is not granted').code, 'screen_recording_permission_denied')
 })

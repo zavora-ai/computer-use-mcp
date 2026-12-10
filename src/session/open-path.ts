@@ -5,7 +5,7 @@
  * of schemes, since an app's own scheme can act (join a meeting, install an extension).
  */
 import { extname } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileUrlToPath } from './file-url.js'
 import { windowsPowerShellArgs } from './admin-handlers.js'
 
 /** Schemes a link may use; `COMPUTER_USE_OPEN_SCHEMES` adds more (comma-separated). */
@@ -33,13 +33,14 @@ export function allowedSchemes(env: NodeJS.ProcessEnv = process.env): string[] {
 }
 
 /** A link (by its scheme), a `file:` URL, or a path. A Windows drive path is a path, not a scheme. */
-export function classifyOpen(raw: string, env: NodeJS.ProcessEnv = process.env): OpenTarget {
+export function classifyOpen(raw: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): OpenTarget {
   const text = raw.trim()
   if (!text) return { kind: 'refused', error: 'invalid_arguments', message: 'path is empty.' }
   const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(text)?.[1]?.toLowerCase()
   if (scheme && !/^[a-z]:[\\/]/i.test(text)) {
     if (scheme === 'file') {
-      try { return { kind: 'file', path: fileURLToPath(text) } } catch { return { kind: 'refused', error: 'invalid_arguments', message: 'That file: URL does not name a file.' } }
+      const path = fileUrlToPath(text, platform)
+      return path ? { kind: 'file', path } : { kind: 'refused', error: 'invalid_arguments', message: 'That file: URL does not name a file.' }
     }
     const allowed = allowedSchemes(env)
     if (!allowed.includes(scheme)) {

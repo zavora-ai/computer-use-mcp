@@ -72,7 +72,7 @@ test('the bundle: titles, values and the home folder are taken out; the file is 
   assert.deepEqual(redacted.checks[0].details, { title: '<redacted>', path: '<redacted>', note: 'see ~/Library' })
   const dir = mkdtempSync(join(tmpdir(), 'bundle-'))
   const file = writeBundle({ ok: true }, '/opt/pkg', dir)
-  assert.equal(statSync(file).mode & 0o777, 0o600)
+  if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600, 'owner-only (no POSIX modes on Windows)')
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { ok: true })
 })
 

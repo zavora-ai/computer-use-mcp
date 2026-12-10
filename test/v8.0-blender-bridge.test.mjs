@@ -501,7 +501,7 @@ test('the add-on reads only: no exec, no eval, no operators, no writes to anythi
   // Loopback only, on a port the system picks; every request checked against the token in constant time; the
   // discovery file created for this user alone; the work done from a timer on Blender's main thread.
   assert.match(addon, /^HOST = "127\.0\.0\.1"$/m)
-  assert.deepEqual(addon.match(/\.bind\([^\n]*/g), ['.bind((HOST, 0))'])
+  assert.deepEqual(addon.match(/\.bind\([^\r\n]*/g), ['.bind((HOST, 0))'])
   assert.ok(!addon.includes('0.0.0.0'))
   assert.match(addon, /hmac\.compare_digest\(/)
   assert.match(addon, /os\.open\(path, os\.O_WRONLY \| os\.O_CREAT \| os\.O_EXCL, 0o600\)/)

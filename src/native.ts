@@ -223,7 +223,8 @@ export interface NativeModule {
   /** Host-only macOS Keychain access. Never registered as an MCP tool. */
   keychainSetGenericPassword?(service: string, account: string, value: string): void
   /** Host-only permission status. Never registered as an MCP tool. */
-  getNativePermissionStatus?(permission: 'accessibility' | 'display_capture'): NativePermissionResult
+  /** 8.0: `post_event` (CGPreflightPostEventAccess) and `listen_event` (Input Monitoring) too; none of them prompts. */
+  getNativePermissionStatus?(permission: 'accessibility' | 'display_capture' | 'post_event' | 'listen_event'): NativePermissionResult
   /** Host-only present-user OS prompt. Never registered as an MCP tool. */
   requestNativePermission?(permission: 'accessibility' | 'display_capture'): NativePermissionResult
   // User activity clock for host-side input attribution.
@@ -420,8 +421,11 @@ export interface NativeModule {
   // ── v5: Accessibility ──────────────────────────────────────────────────
   /** Depth-limited AX tree rooted at the window; caps at 500 nodes. */
   getUiTree(windowId: number, maxDepth?: number): AXElement
-  /** Currently focused AX element (or null). */
-  getFocusedElement(): AXElement | null
+  /**
+   * Currently focused AX element (or null). 8.0 (macOS): with `pid`, that app's focused element; the system-wide one is
+   * refused on macOS 27.3 to a host allowed only some apps.
+   */
+  getFocusedElement(pid?: number): AXElement | null
   /** 8.0 (Windows, Linux): multi-touch injection. macOS has no public route and says so. */
   touchSupported?(): { supported: boolean; route: string; maxContacts: number; reason?: string }
   touchFrame?(contacts: Array<{ id: number; x: number; y: number; phase: 'down' | 'move' | 'up'; pressure?: number }>): void
@@ -429,7 +433,7 @@ export interface NativeModule {
   /** 8.0 (B3, Linux): input to the agent's own X display through XTest; answers whether the platform has the route. */
   setAgentDisplayInput?(on: boolean): boolean
   /** 8.0 (macOS): the AX element under a screen point, with its app's pid, or null. */
-  elementAtPoint?(x: number, y: number): (AXElement & { pid?: number }) | null
+  elementAtPoint?(x: number, y: number, pid?: number): (AXElement & { pid?: number }) | null
   /** Depth-first search within the window's AX tree. */
   findElement(
     windowId: number,

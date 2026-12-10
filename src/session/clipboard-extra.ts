@@ -7,7 +7,7 @@
  * - Windows: System.Windows.Forms.Clipboard from Windows PowerShell in a single-threaded apartment.
  * - Linux: wl-clipboard on Wayland, xclip on X11 (`text/uri-list` for files, `image/png` for images).
  */
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileUrlToPath, posixPathToFileUrl } from './file-url.js'
 import type { SpawnBounded } from './spawn.js'
 import { windowsPowerShellArgs } from './admin-handlers.js'
 
@@ -30,7 +30,8 @@ export function pathsFromUriList(text: string): string[] {
   for (const line of text.split(/\r?\n/)) {
     const uri = line.trim()
     if (!uri.startsWith('file://')) continue
-    try { out.push(fileURLToPath(uri)) } catch { /* not a local file */ }
+    const path = fileUrlToPath(uri, 'linux')
+    if (path) out.push(path)
   }
   return out
 }
@@ -175,7 +176,7 @@ export async function writeClipboardExtra(context: ClipboardExtraContext, kind: 
   const command = kind === 'image'
     ? (tool === 'wl' ? `wl-copy --type ${type} < "$1" >/dev/null 2>&1` : `xclip -selection clipboard -t ${type} -i "$1" >/dev/null 2>&1`)
     : (tool === 'wl' ? 'printf "%s" "$1" | wl-copy --type text/uri-list >/dev/null 2>&1' : 'printf "%s" "$1" | xclip -selection clipboard -t text/uri-list -i >/dev/null 2>&1')
-  const value = kind === 'image' ? paths[0] : paths.map(path => pathToFileURL(path).href).join('\r\n')
+  const value = kind === 'image' ? paths[0] : paths.map(posixPathToFileUrl).join('\r\n')
   const result = await spawn('sh', ['-c', command, 'sh', value], 10_000, signal)
   return result.code === 0 ? { ok: true } : { ok: false, error: result.stderr.trim().slice(0, 300) || `${tool === 'wl' ? 'wl-copy' : 'xclip'} exited ${result.code} (is it installed?)` }
 }

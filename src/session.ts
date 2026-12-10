@@ -16,7 +16,8 @@ import type { WindowFrameReply, WindowFrameRequest } from './native.js'
 import { offThread } from './session/native-async.js'
 import { describeLoadedAddon, loadNative, type NativeModule, type NotificationEntry } from './native.js'
 import { DEFAULT_PROFILE, MUTATING_TOOLS, RUN_STEP_TOOLS, TOOL_CATALOG, callMutates, getToolMeta, parseProfile, toolAvailableOn, toolInProfile } from './tool-catalog.js'
-import { addResultFields, applyContract, targetArgs, withRefusalAdvice, type Effect } from './session/contract.js'
+import { addResultFields, applyContract, setPostEventProbe, targetArgs, withRefusalAdvice, type Effect } from './session/contract.js'
+import { elementAt, focusedElement } from './session/focus-read.js'
 import { alertAdvice, machineAlerts, readMachine, RECORDING_MIN_FREE_BYTES, type MachineReading } from './session/machine-status.js'
 import { sleep, sleepAbortable, defaultSpawnBounded } from './session/spawn.js'
 import type { SpawnBounded } from './session/spawn.js'
@@ -300,6 +301,13 @@ export function createSession(opts: SessionOptions = {}): Session {
   // Where the status card shows in captures (Linux), every capture paints it out; a no-op elsewhere (card-guard.ts).
   // 8.0 (B3): the card is on the person's display; captures of the agent's own display have nothing to paint out.
   const n = maskCardInCaptures(opts.native ?? loadNative(), () => (agentDisplay?.active ? undefined : control.cardRegion()))
+  // 8.0: whether macOS lets this process post events (no prompt), for the macOS 27.3 partial-grant cause on input results.
+  if (process.platform === 'darwin') {
+    setPostEventProbe(() => {
+      const status = n.getNativePermissionStatus?.('post_event')
+      return status?.supported ? status.granted : undefined
+    })
+  }
   const spawnBounded: SpawnBounded = opts.spawnBounded ?? defaultSpawnBounded
   const targetController = new TargetStateController(n)
   const visionEnabled = opts.vision !== false
@@ -403,7 +411,7 @@ export function createSession(opts: SessionOptions = {}): Session {
     : opts.macosHelper ?? (process.platform === 'darwin' && opts.native == null ? createMacosHelper({ masks: (target, signal) => secretFieldRects(target, signal) }) : undefined)
   const pidStore = opts.pidDeliveryStore ?? new PidDeliveryStore(opts.native == null ? defaultPidDeliveryPath() : undefined)
   // 8.0 (B3): on the agent's own display the person's input is not activity the agent must wait for.
-  const baseGuard = opts.userActivityGuard ?? createUserActivityGuard({ native: n })
+  const baseGuard = opts.userActivityGuard ?? createUserActivityGuard({ native: n, ...(opts.platform ? { platform: opts.platform } : {}) })
   const userGuard: typeof baseGuard = {
     activity: () => baseGuard.activity(),
     check: action => {
@@ -1185,7 +1193,7 @@ export function createSession(opts: SessionOptions = {}): Session {
       } catch { /* no text under the click */ }
     }
     if (tool === 'type' && typeof n.getFocusedElement === 'function') {
-      try { if (n.getFocusedElement()?.sensitive === true) before.sensitive = true } catch { /* unknown */ }
+      try { if (focusedElement(n)?.sensitive === true) before.sensitive = true } catch { /* unknown */ }
     }
     return before
   }
@@ -2541,7 +2549,7 @@ export function createSession(opts: SessionOptions = {}): Session {
     const focusIsTarget = !window || !front?.bundleId || !window.bundleId || front.bundleId === window.bundleId
     if (focusIsTarget) {
       let focused: ReturnType<NativeModule['getFocusedElement']> = null
-      try { focused = typeof n.getFocusedElement === 'function' ? n.getFocusedElement() : null } catch { focused = null }
+      try { focused = focusedElement(n, front?.pid) } catch { focused = null }
       const byFocus = focusWall(focused)
       if (byFocus === 'none') return undefined
       if (byFocus) return { ...byFocus, source: 'focus', window }
@@ -2565,7 +2573,7 @@ export function createSession(opts: SessionOptions = {}): Session {
     let via: 'accessibility' | 'ocr' | undefined
     let similar: string[] | undefined
     try {
-      const focused = typeof n.getFocusedElement === 'function' ? n.getFocusedElement() : null
+      const focused = focusedElement(n)
       if (focused && !focused.sensitive && typeof focused.value === 'string') { via = 'accessibility'; found = focused.value.includes(needle) }
     } catch { /* no accessible field */ }
     if (!found && callable('read_window_text')) {
@@ -2745,7 +2753,11 @@ export function createSession(opts: SessionOptions = {}): Session {
     let app = typeof args.target_app === 'string' ? args.target_app : undefined
     if (!control && COORDINATE_CLICKS.has(tool) && Array.isArray(args.coordinate) && typeof n.elementAtPoint === 'function') {
       try {
-        const hit = n.elementAtPoint(Number(args.coordinate[0]), Number(args.coordinate[1]))
+        const targetPid = () => {
+          const bundleId = windowFor(args)?.bundleId ?? app
+          return bundleId ? n.listRunningApps().find(entry => entry.bundleId === bundleId)?.pid : undefined
+        }
+        const hit = elementAt(n, Number(args.coordinate[0]), Number(args.coordinate[1]), targetPid)
         if (hit) {
           control = hit.label ?? (typeof hit.value === 'string' ? hit.value : undefined) ?? undefined
           if (!app && hit.pid) app = n.listRunningApps().find(entry => entry.pid === hit.pid)?.bundleId

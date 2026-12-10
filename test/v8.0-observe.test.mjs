@@ -144,7 +144,7 @@ test('a ref to a control larger than its window is clicked on the part that can 
   } finally { await client.close() }
 })
 
-test('a call the person takes over mid-way says taken_over, not the error of the step it cut short (found live)', async () => {
+test('a call the person takes over mid-way says taken_over, not the error of the step it cut short (found live)', { skip: process.platform !== 'darwin' && 'macOS only' }, async () => {
   const { OperatorControl } = await import('../dist/session/operator-control.js')
   const { HelperFailure } = await import('../dist/session/macos-helper.js')
   const native = fakeNative()

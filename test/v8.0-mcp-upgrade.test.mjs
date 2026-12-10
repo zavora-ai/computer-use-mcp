@@ -141,7 +141,7 @@ test('8.0: the bundled skills are served over MCP, with no tool-list bytes; skil
     assert.equal(skills.length, 9)
     assert.ok(skills.some(r => r.uri === 'skill://computer-use/SKILL.md'))
     const read = await served.readResource('skill://computer-use/SKILL.md')
-    assert.match(read.contents[0].text, /^---\nname: computer-use/)
+    assert.match(read.contents[0].text, /^---\r?\nname: computer-use/)
     const a = JSON.stringify(await served.listTools()), b = JSON.stringify(await plain.listTools())
     assert.equal(a.length, b.length, 'serving skills adds nothing to tools/list')
     assert.equal((await plain.listResources()).filter(r => r.uri.startsWith('skill://')).length, 0)

@@ -54,7 +54,7 @@ test('routes: accessibility in place, pid input on macOS, refusals with what wou
   assert.equal(backgroundRoute('write_clipboard', { text: 'x' }, 'darwin').ok, true)
 })
 
-test('in background mode a click and typing reach the app behind the person\'s without activating it or moving the pointer', async () => {
+test('in background mode a click and typing reach the app behind the person\'s without activating it or moving the pointer', { skip: process.platform !== 'darwin' && 'macOS only' }, async () => {
   const native = fakeNative()
   const directory = mkdtempSync(join(tmpdir(), 'bg-card-'))
   const control = new OperatorControl({ card: { presenter: { kind: 'fake', start() {}, stop() {} }, directory, pollMs: 10 } })
