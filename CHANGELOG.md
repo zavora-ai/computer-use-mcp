@@ -1,6 +1,21 @@
 # Changelog
 
-## v8.0.0 (unreleased)
+## v8.0.1 (unreleased)
+
+A fix for `doctor` in 8.0.0, and the README's line on guide mode.
+
+- **`doctor` answers again in hosts that check results.** 8.0 put `group`, `link` and `auto_fix` on every check, and
+  `fix: true` and `bundle: true` add `fixed` and `bundle`, but its output schema allowed none of them. A client that
+  checks results against the schema (the MCP TypeScript SDK's does, once it has listed the tools, as every host does)
+  refused every `doctor` call with "Structured content does not match the tool's output schema". The schema now lists
+  those fields and, like the other output schemas, accepts fields added later. `computer-use-mcp doctor` in a terminal
+  was not affected, and neither were the other nine tools with an output schema.
+- **A test lists the tools first, as a host does,** then calls every read-only tool with an output schema through the
+  same client, so a result its schema refuses fails CI. The 8.0.0 test called `doctor` without listing the tools, and
+  the client had no schema to check against.
+- README: guide mode is "a guide mode, where the agent points and explains and the person does the work".
+
+## v8.0.0 (2026-12-10)
 
 8.0.0 is about handing work to an agent and taking it back. Replay what worked with a check on every step; a guide
 mode that points and explains and acts on nothing; the person's turn at sign-in and verification screens; and

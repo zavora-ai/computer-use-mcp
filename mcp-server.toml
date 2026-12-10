@@ -1,6 +1,6 @@
 server_id = "computer_use_mcp"
 display_name = "Computer Use"
-version = "8.0.0"
+version = "8.0.1"
 domain = "desktop-automation"
 sdk_version = "2.4.0"
 risk_level = "high"

@@ -1,6 +1,6 @@
 {
   "name": "@zavora-ai/computer-use-mcp",
-  "version": "8.0.0",
+  "version": "8.0.1",
   "description": "MCP server + client for cross-platform desktop control (macOS + Windows + Linux) — screenshot, mouse, keyboard, clipboard, app management. Backed by Rust NAPI native module.",
   "author": "James Karanja Maina <james@zavora.ai> (https://zavora.ai)",
   "license": "MIT",
@@ -129,6 +129,7 @@
     "docs/releases/v7.6.1.md",
     "docs/releases/v7.7.0.md",
     "docs/releases/v8.0.0.md",
+    "docs/releases/v8.0.1.md",
     "docs/releases/v7.8.0.md",
     "docs/assets/architecture.svg",
     "docs/assets/astra-painting.png",
@@ -177,12 +178,12 @@
   },
   "optionalDependencies": {
     "playwright": "^1.63.0",
-    "@zavora-ai/computer-use-mcp-darwin-arm64": "8.0.0",
-    "@zavora-ai/computer-use-mcp-darwin-x64": "8.0.0",
-    "@zavora-ai/computer-use-mcp-win32-x64": "8.0.0",
-    "@zavora-ai/computer-use-mcp-win32-arm64": "8.0.0",
-    "@zavora-ai/computer-use-mcp-linux-x64": "8.0.0",
-    "@zavora-ai/computer-use-mcp-linux-arm64": "8.0.0",
+    "@zavora-ai/computer-use-mcp-darwin-arm64": "8.0.1",
+    "@zavora-ai/computer-use-mcp-darwin-x64": "8.0.1",
+    "@zavora-ai/computer-use-mcp-win32-x64": "8.0.1",
+    "@zavora-ai/computer-use-mcp-win32-arm64": "8.0.1",
+    "@zavora-ai/computer-use-mcp-linux-x64": "8.0.1",
+    "@zavora-ai/computer-use-mcp-linux-arm64": "8.0.1",
     "@anthropic-ai/sdk": "^1.3.0"
   }
 }

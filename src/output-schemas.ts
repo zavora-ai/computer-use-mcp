@@ -5,15 +5,22 @@
 
 import { z } from 'zod'
 
-const DoctorCheck = z.object({
+// 8.0.1: loose, like the other output schemas, so a field doctor adds later cannot make a checking client refuse the
+// whole result again. The fields it sends today are still listed.
+const DoctorCheck = z.looseObject({
   id: z.string(),
   status: z.enum(['pass', 'fail', 'warn', 'skip']),
   summary: z.string(),
   details: z.record(z.string(), z.unknown()).optional(),
   remediation: z.array(z.string()).optional(),
+  // 8.0.1: 8.0 put these on every check (doctor-extra.ts annotateChecks) without listing them here, and a client that
+  // checks results against this schema (the TypeScript SDK's, once it has listed the tools) refused every doctor call.
+  group: z.enum(['install', 'permissions', 'capture', 'input', 'accessibility', 'person control', 'policy', 'host']).optional(),
+  link: z.string().optional(),
+  auto_fix: z.boolean().optional(),
 })
 
-export const DoctorOutput = z.object({
+export const DoctorOutput = z.looseObject({
   ok: z.boolean(),
   summary: z.object({
     passed: z.number(),
@@ -27,6 +34,9 @@ export const DoctorOutput = z.object({
     node: z.string(),
   }),
   checks: z.array(DoctorCheck),
+  // 8.0.1: what `fix: true` opened, and where `bundle: true` wrote the redacted report.
+  fixed: z.array(z.object({ id: z.string(), action: z.string(), ok: z.boolean() })).optional(),
+  bundle: z.string().optional(),
 })
 
 export const PolicyStatusOutput = z.object({
