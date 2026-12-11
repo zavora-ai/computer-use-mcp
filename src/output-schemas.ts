@@ -5,15 +5,21 @@
 
 import { z } from 'zod'
 
-const DoctorCheck = z.object({
+// 8.0.1: loose, like the other output schemas, so a field doctor adds later cannot make a checking client refuse the
+// whole result again. The fields it sends today are still listed.
+const DoctorCheck = z.looseObject({
   id: z.string(),
   status: z.enum(['pass', 'fail', 'warn', 'skip']),
   summary: z.string(),
   details: z.record(z.string(), z.unknown()).optional(),
   remediation: z.array(z.string()).optional(),
+  // 8.0.1: 8.0 put group, link and auto_fix on every check (doctor-extra.ts annotateChecks) without listing them here,
+  // and a client that checks results against this schema (the TypeScript SDK's, once it has listed the tools) refused
+  // every doctor call. The loose object accepts them; they are not listed, because the default tool list has a byte
+  // budget (test/v7.6-tool-surface.test.mjs) and listing them went 385 bytes over it.
 })
 
-export const DoctorOutput = z.object({
+export const DoctorOutput = z.looseObject({
   ok: z.boolean(),
   summary: z.object({
     passed: z.number(),
@@ -27,6 +33,7 @@ export const DoctorOutput = z.object({
     node: z.string(),
   }),
   checks: z.array(DoctorCheck),
+  // 8.0.1: `fixed` (what fix: true opened) and `bundle` (where bundle: true wrote the report) pass as loose fields.
 })
 
 export const PolicyStatusOutput = z.object({

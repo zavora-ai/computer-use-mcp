@@ -73,6 +73,8 @@ function macosOptions({ accessibility, displayCapture, nativeOverrides = {} } = 
   const permissions = { accessibility, display_capture: displayCapture }
   return options({
     platform: 'darwin', arch: 'arm64',
+    // macOS 26.2 (Darwin 25.2), so the pane is Accessibility whatever macOS runs the test (27.0 renamed it).
+    osRelease: '25.2.0',
     includeRemediation: true,
     execFileSync: fakeClipboardExec(),
     native: native({

@@ -1,6 +1,42 @@
 # Changelog
 
-## v8.0.0 (unreleased)
+## v8.0.1 (unreleased)
+
+Fixes for `doctor` in 8.0.0 and for macOS 27.2, and the README's line on guide mode.
+
+- **`doctor` answers again in hosts that check results.** 8.0 put `group`, `link` and `auto_fix` on every check, and
+  `fix: true` and `bundle: true` add `fixed` and `bundle`, but its output schema allowed none of them. A client that
+  checks results against the schema (the MCP TypeScript SDK's does, once it has listed the tools, as every host does)
+  refused every `doctor` call with "Structured content does not match the tool's output schema". The schema now
+  accepts them, and any field added later, like the other output schemas. They are not listed: listing them put the
+  default tool list 385 bytes over its 50,000-byte budget. `computer-use-mcp doctor` in a terminal was not affected,
+  and neither were the other nine tools with an output schema.
+- **A test lists the tools first, as a host does,** then calls every read-only tool with an output schema through the
+  same client, so a result its schema refuses fails CI. The 8.0.0 test called `doctor` without listing the tools, and
+  the client had no schema to check against.
+- **macOS 27.2: the right settings pane.** The macOS version is read from the kernel's own record
+  (`kern.osproductversion`). macOS 27.2.1 runs Darwin 27.2.0, which the Darwin offset read as 28.2, so `doctor` and
+  every permission refusal named the 27.3 pane (System & App Protection Override) instead of Device Control and Data
+  Access.
+- **macOS 27.2: OCR reads lines again.** The helper reads a window at 2x even on a 1x display, for small text. On
+  27.2, Vision's accurate recognition of such a capture returns each word on its own (349 items for 51 lines in
+  TextEdit, at every Vision revision), so `click_text`, `wait_for_text` and `agent_pointer {text}` missed any phrase of
+  more than one word. Words on one row a word space apart are joined into lines again, the space measured against the
+  taller box (Vision gives a short word such as "the" a short box); wider gaps stay apart.
+- **macOS 27.2: default apps.** `system_settings {action: "default_app"}` reads the default again for a few seconds
+  when macOS does not answer in time: on 27.2 a change took 15 s and landed just after the wait, so it was reported as
+  failed and could not be undone.
+- `scripts/live-v8-mac.mjs` puts its TextEdit and Safari windows on the display before scrolling (TextEdit opened its
+  window partly off screen on 27.2) and fails on a refused scroll instead of reading "no movement".
+- Checked live on macOS 27.2.1 after an upgrade from 26.2: the native addon, the four Swift helpers and the TypeScript
+  build; `doctor --live`; 31 of 35 live checks on the first run, and every failure but one rerun after these fixes. Open:
+  pinning an app to the Dock and unpinning it a second later leaves it pinned on 27.2 (the Dock, just restarted, saves
+  its old list over the change); unpinning it later works. Then through Claude Code 2.1.345 as the host: `doctor`
+  (its report validated, the 27.2 pane named), `policy_status`, `control_status`, `get_tool_guide`, `list_windows`,
+  `read_window_text`, `wait_for_text`, a window `screenshot`, `observe` and `type` with `delivery: "pid"`, all answered.
+- README: guide mode is "a guide mode, where the agent points and explains and the person does the work".
+
+## v8.0.0 (2026-12-10)
 
 8.0.0 is about handing work to an agent and taking it back. Replay what worked with a check on every step; a guide
 mode that points and explains and acts on nothing; the person's turn at sign-in and verification screens; and

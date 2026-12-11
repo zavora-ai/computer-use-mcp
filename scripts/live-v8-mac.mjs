@@ -144,6 +144,10 @@ async function openTextEdit() {
   execFileSync('open', ['-a', 'TextEdit', textFile])
   const { reply } = await act('wait_for_window', { target_app: 'com.apple.TextEdit', title: 'v8-live', timeout_ms: 15000 })
   expect(reply.found !== false && !reply.error, 'TextEdit opened the scratch file', reply)
+  // 8.0.1: TextEdit opens a new document where its last window was, which can be partly off the display (measured on
+  // macOS 27.2: x = -242), and then the scroll and glide points miss the window. Put it on the display first.
+  try { osa('tell application "TextEdit" to set bounds of (first window whose name contains "v8-live") to {200, 150, 1000, 850}') } catch { /* read back below */ }
+  await sleep(400)
   const windows = body((await client.callTool('list_windows', { bundle_id: 'com.apple.TextEdit' }))).windows ?? []
   textEdit = (Array.isArray(windows) ? windows : []).find(w => String(w.title).includes('v8-live')) ?? reply.window
   await act('activate_window', { window_id: textEdit.windowId })
@@ -159,11 +163,13 @@ await check('scroll_direction', async () => {
   const window = await openTextEdit()
   const centre = [window.bounds.x + window.bounds.width / 2, window.bounds.y + window.bounds.height / 2]
   const start = await topLine(window)
-  await act('scroll', { coordinate: centre, direction: 'down', amount: 10, target_window_id: window.windowId })
-  await sleep(400)
+  const down = await act('scroll', { coordinate: centre, direction: 'down', amount: 10, target_window_id: window.windowId })
+  expect(!down.result.isError, 'scroll down was sent', down.reply)
+  await sleep(1000)
   const afterDown = await topLine(window)
-  await act('scroll', { coordinate: centre, direction: 'up', amount: 10, target_window_id: window.windowId })
-  await sleep(400)
+  const up = await act('scroll', { coordinate: centre, direction: 'up', amount: 10, target_window_id: window.windowId })
+  expect(!up.result.isError, 'scroll up was sent', up.reply)
+  await sleep(1000)
   const afterUp = await topLine(window)
   const natural = (() => { try { return osa('do shell script "defaults read -g com.apple.swipescrolldirection"') } catch { return 'unset' } })()
   expect(start !== undefined && afterDown !== undefined && afterUp !== undefined, 'read the visible lines', { start, afterDown, afterUp })
@@ -178,8 +184,10 @@ await check('scroll_horizontal', async () => {
   writeFileSync(page, `<!doctype html><title>Wide page</title><div style="white-space:nowrap;width:6000px;font:20px sans-serif;padding-top:40px">${cells}</div>`)
   execFileSync('open', ['-a', 'Safari', page])
   const opened = (await act('wait_for_window', { target_app: 'com.apple.Safari', title: 'Wide page', timeout_ms: 15000 })).reply
-  const window = opened.window
-  expect(window, 'Safari opened the wide page', opened)
+  expect(opened.window, 'Safari opened the wide page', opened)
+  try { osa('tell application "Safari" to set bounds of (first window whose name contains "Wide page") to {200, 150, 1200, 750}') } catch { /* read back below */ }
+  await sleep(600)
+  const window = (body(await client.callTool('list_windows', { bundle_id: 'com.apple.Safari' })).windows ?? []).find(w => String(w.title).includes('Wide page')) ?? opened.window
   try {
     await sleep(800)
     const leftmost = async () => {
@@ -189,11 +197,13 @@ await check('scroll_horizontal', async () => {
     }
     const centre = [window.bounds.x + window.bounds.width / 2, window.bounds.y + window.bounds.height / 2]
     const start = await leftmost()
-    await act('scroll', { coordinate: centre, direction: 'right', amount: 10, target_window_id: window.windowId })
-    await sleep(500)
+    const right = await act('scroll', { coordinate: centre, direction: 'right', amount: 10, target_window_id: window.windowId })
+    expect(!right.result.isError, 'scroll right was sent', right.reply)
+    await sleep(1500)   // Safari scrolls smoothly: on macOS 27.2 a read 500 ms after missed the move
     const afterRight = await leftmost()
-    await act('scroll', { coordinate: centre, direction: 'left', amount: 10, target_window_id: window.windowId })
-    await sleep(500)
+    const left = await act('scroll', { coordinate: centre, direction: 'left', amount: 10, target_window_id: window.windowId })
+    expect(!left.result.isError, 'scroll left was sent', left.reply)
+    await sleep(1500)
     const afterLeft = await leftmost()
     expect(start !== undefined && afterRight > start, '"right" moves the content toward the right end', { start, afterRight, afterLeft })
     expect(afterLeft < afterRight, '"left" moves it back', { start, afterRight, afterLeft })

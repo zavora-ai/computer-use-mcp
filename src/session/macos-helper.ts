@@ -19,6 +19,7 @@ import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, re
 import { homedir, release, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { joinWordsIntoLines } from './ocr-lines.js'
 
 export interface HelperFrame { x: number; y: number; width: number; height: number }
 
@@ -596,7 +597,9 @@ export function createMacosHelper(options: {
       if (languages?.length) args.push('--languages', languages.join(','))
       if (fast) args.push('--fast')
       if (windowId !== undefined) await pushMask(args, { windowId }, signal)
-      return await call(args, signal) as unknown as HelperOcr
+      const read = await call(args, signal) as unknown as HelperOcr
+      // 8.0.1: macOS 27.2 returns an upscaled capture's text word by word; every OCR tool expects lines.
+      return Array.isArray(read.lines) ? { ...read, lines: joinWordsIntoLines(read.lines) } : read
     },
     async measure({ windowId, displayId, imagePath, region, mode, threshold, dark, rays, origin, rows, grid, rgb, target }, signal) {
       if ((windowId !== undefined || displayId !== undefined) && !sck) {

@@ -1,6 +1,6 @@
 {
   "name": "@zavora-ai/computer-use-mcp-linux-x64",
-  "version": "8.0.0",
+  "version": "8.0.1",
   "description": "Native binary for @zavora-ai/computer-use-mcp (linux-x64). Installed automatically as an optionalDependency.",
   "license": "MIT",
   "os": [
