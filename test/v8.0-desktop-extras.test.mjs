@@ -126,6 +126,33 @@ test('system_settings: an output device that is not one of the options is refuse
 
 // ── Default apps ────────────────────────────────────────────────────────────────────────────────────────────────
 
+test('default_app: a change that lands after macOS stops answering is verified and can be undone (macOS 27.2)', async () => {
+  process.env.COMPUTER_USE_STATUS_CARD = 'false'
+  let current = 'com.apple.TextEdit'
+  let reads = 0
+  const app = id => ({ id, name: id.split('.').pop(), path: `/Applications/${id}.app` })
+  const native = {
+    getDisplaySize: () => ({ width: 1280, height: 800, pixelWidth: 1280, pixelHeight: 800, scaleFactor: 1 }),
+    getFrontmostApp: () => ({ bundleId: 'com.apple.finder', pid: 10 }), listRunningApps: () => [], getUserIdleTimeMs: () => 60_000,
+    defaultApp: (kind, value) => { reads++; return { type: 'public.json', app: app(current), candidates: [app('com.apple.TextEdit'), app('com.microsoft.VSCode')] } },
+    // Measured on macOS 27.2: no answer within the wait, and the change lands a moment later.
+    setDefaultAppAsync: async (kind, value, bundleId) => { setTimeout(() => { current = bundleId }, 700); return { ok: false, error: 'timeout' } },
+  }
+  const session = createSession({ native, macosHelper: null, profile: 'full', platform: 'darwin', spawnBounded: async () => done() })
+  try {
+    const set = body(await session.dispatch('system_settings', { action: 'default_app', type: 'json', app: 'com.microsoft.VSCode' }))
+    assert.equal(set.result, 'verified', JSON.stringify(set))
+    assert.equal(set.now.id, 'com.microsoft.VSCode')
+    assert.ok(reads > 2, 'it read again after the timeout')
+    const undone = body(await session.dispatch('system_settings', { action: 'undo' }))
+    assert.equal(undone.error, undefined, JSON.stringify(undone))
+    assert.equal(current, 'com.apple.TextEdit', 'undo put the first app back')
+  } finally {
+    session.close()
+    delete process.env.COMPUTER_USE_STATUS_CARD
+  }
+})
+
 test('default_app types: an extension, a UTI, a MIME type, a scheme, the browser and mail', () => {
   assert.deepEqual(parseAppType('pdf'), { kind: 'ext', value: 'pdf' })
   assert.deepEqual(parseAppType('.PDF'), { kind: 'ext', value: 'pdf' })

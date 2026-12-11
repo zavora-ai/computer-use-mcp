@@ -429,7 +429,7 @@ Volta, asdf or mise moves to a new path on each upgrade, and a grant made to the
 | macOS | Pane |
 |---|---|
 | 26 and earlier | Privacy & Security › Accessibility |
-| 27.0 to 27.2 | Privacy & Security › Device Control and Data Access (the same list, renamed) |
+| 27.0 to 27.2 | Privacy & Security › Device Control and Data Access (the same list, renamed; read from Settings on 27.2.1) |
 | 27.3 and later | Privacy & Security › System & App Protection Override (Accessibility keeps only assistive technology) |
 
 **macOS 27.3.** Apple's notes (developer news, 2026-11-16; support article 149699): the person adds the host with +
@@ -1632,7 +1632,8 @@ Unreal, Blender and games paint their own interface, so `get_ui_tree` is nearly 
 - `read_window_text` OCRs a window on device (Apple Vision) into lines, each with a `box` in window points; the result
   carries the window's `screen_origin` once, so a screen point is `screen_origin + box` (7.6; before, every line also
   carried a `screen` rectangle). Covered windows work too, without activating anything. Pass `region` to keep it to a few
-  dozen tokens. When a whole-window read misses the text, `click_text` reads a large window again in overlapping tiles
+  dozen tokens. Words Vision returns one by one on a row are joined into lines (8.0.1: macOS 27.2 reads a 2x capture
+  of a 1x display word by word). When a whole-window read misses the text, `click_text` reads a large window again in overlapping tiles
   at full resolution before giving up, and `wait_for_text` does once before a timeout (8.0; the reply says
   `read: "tiles"`). `click_text` clicks text by what it says (`match` `exact` | `contains` | `regex`, `nth`, `button`
   `left` | `right`, `click_count`). `wait_for_window` returns as soon as a window (of a kind, or with a title) appears or

@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createComputerUseServer } from '../dist/server.js'
 import { connectInProcess } from '../dist/client.js'
+import { execFileSync } from 'node:child_process'
 import { createSession } from '../dist/session.js'
 import { OperatorControl } from '../dist/session/operator-control.js'
 import { InputHandler, pointerMotionFromEnv } from '../dist/session/input-handlers.js'
@@ -302,6 +303,12 @@ test('read_window_text carries the untrusted label', { skip: process.platform !=
 })
 
 // ── doctor ─────────────────────────────────────────────────────────────────────────────────────
+
+test('the running macOS is the kernel\'s product version, not a guess from the Darwin release', { skip: process.platform !== 'darwin' || Boolean(process.env.COMPUTER_USE_TEST_MACOS_VERSION || process.env.COMPUTER_USE_TEST_DARWIN_RELEASE) }, () => {
+  // 8.0.1: macOS 27.2.1 runs Darwin 27.2.0, which the Darwin offset reads as 28.2, and the 27.3 pane was named.
+  const [major, minor = '0'] = execFileSync('/usr/sbin/sysctl', ['-n', 'kern.osproductversion'], { encoding: 'utf8' }).trim().split('.')
+  assert.deepEqual(runningMacosVersion(), { major: Number(major), minor: Number(minor) })
+})
 
 test('macOS versions come from the Darwin release, and 27.3 names the per-app grant', () => {
   assert.deepEqual(macosVersion('25.2.0'), { major: 26, minor: 2 })

@@ -248,6 +248,8 @@ browser fixture. These live checks need their documented platform prerequisites.
 
 ## Documentation and support
 
+- [v8.0.1 release notes](docs/releases/v8.0.1.md): `doctor` in every host, and fixes for macOS 27.2
+- [v8.0.0 release notes](docs/releases/v8.0.0.md): replay, guide mode and the person's turn
 - [v7.7.0 release notes](docs/releases/v7.7.0.md): honest results, `run_steps`, a person in control by default, faster captures, Linux on Wayland, a native package per platform
 - [v7.6.1 release notes](docs/releases/v7.6.1.md): the review fixes and the desktop status card
 - [v7.6.0 release notes](docs/releases/v7.6.0.md) (includes 7.5.0: [its notes](docs/releases/v7.5.0.md))

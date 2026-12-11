@@ -2408,6 +2408,13 @@ export function createSession(opts: SessionOptions = {}): Session {
     const done = await backend.set(type, id)
     let after: DefaultAppRead | undefined
     try { after = await backend.read(type) } catch { after = undefined }
+    // 8.0.1: on macOS 27.2 a real change took 15 s and landed just after the wait for macOS's answer ran out, so the
+    // read-back missed it: the change was reported as failed and nothing was kept to undo it. After a timeout, read
+    // again for a few seconds before deciding.
+    for (let waited = 0; !same(after?.app?.id, id) && !done.ok && done.error === 'timeout' && waited < 6_000; waited += 500) {
+      await new Promise(resolve => setTimeout(resolve, 500))
+      try { after = await backend.read(type) } catch { /* read again */ }
+    }
     const held = same(after?.app?.id, id)
     if (!done.ok && !held) {
       return errJson({ error: done.error === 'app_not_found' ? 'app_not_found' : 'settings_failed', tool, type: input, app: id,

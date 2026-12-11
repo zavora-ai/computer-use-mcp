@@ -28,7 +28,10 @@ export const STALE_GRANT_FIX = 'If the host is already listed and switched on, r
 export interface MacosVersion { major: number; minor: number }
 type VersionInput = string | MacosVersion | undefined
 
-/** The macOS version from the Darwin release (`os.release()`): Darwin 25.2 is macOS 26.2. */
+/**
+ * The macOS version the Darwin release (`os.release()`) suggests: Darwin 25.2 is macOS 26.2. Only a last resort: the
+ * offset is not fixed (macOS 27.2.1 runs Darwin 27.2.0, measured 2026-12-11, where this says 28.2).
+ */
 export function macosVersion(darwinRelease: string): MacosVersion | undefined {
   const match = /^(\d+)\.(\d+)/.exec(darwinRelease)
   if (!match) return undefined
@@ -47,7 +50,8 @@ export function parseMacosVersion(text: string): MacosVersion | undefined {
 let running: MacosVersion | undefined | null = null
 
 /**
- * The running macOS: its product version (SystemVersion.plist), else the one the Darwin release implies.
+ * The running macOS: the kernel's record of the product version (`kern.osproductversion`), else SystemVersion.plist,
+ * else the one the Darwin release suggests.
  * `COMPUTER_USE_TEST_MACOS_VERSION` (`27.3`) or `COMPUTER_USE_TEST_DARWIN_RELEASE` (`26.3.0`) stand in for it in tests.
  */
 export function runningMacosVersion(): MacosVersion | undefined {
@@ -62,12 +66,19 @@ export function runningMacosVersion(): MacosVersion | undefined {
 
 function productVersion(): MacosVersion | undefined {
   if (process.platform !== 'darwin') return undefined
+  // 8.0.1: the kernel keeps the product version itself, and a program built with an old SDK is never shown a
+  // compatibility version there. Before, the plist's version was "corrected" from the Darwin release whenever that
+  // implied a later macOS, which made macOS 27.2.1 (Darwin 27.2.0) read as 28.2 and name the 27.3 settings pane.
+  try {
+    const kernel = parseMacosVersion(execFileSync('/usr/sbin/sysctl', ['-n', 'kern.osproductversion'], { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] }))
+    if (kernel) return kernel
+  } catch { /* fall back to the plist */ }
   try {
     const plist = readFileSync('/System/Library/CoreServices/SystemVersion.plist', 'utf8')
     const product = parseMacosVersion(/<key>ProductVersion<\/key>\s*<string>([^<]+)<\/string>/.exec(plist)?.[1] ?? '')
-    // A program built with an old SDK can be shown a compatibility version (16.0 on macOS 26); the kernel is not fooled.
-    const kernel = macosVersion(osRelease())
-    return product && kernel && product.major < kernel.major ? kernel : product
+    // A compatibility version (10.16, or 16.0 on macOS 26) is shown to a program built with an old SDK.
+    if (product && (product.major === 16 || (product.major === 10 && product.minor >= 16))) return macosVersion(osRelease()) ?? product
+    return product
   } catch {
     return undefined
   }

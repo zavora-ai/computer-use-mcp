@@ -61,7 +61,9 @@ test('doctor\'s schema takes what fix and bundle add, and a field added later', 
       added_later: { any: 'thing' },
     }
     assert.equal((await validate(report)).issues, undefined)
-    const wrong = { ...report, checks: [{ ...report.checks[0], group: 'nowhere' }] }
+    // group, link, auto_fix, fixed and bundle pass as loose fields (listed, they put the default list over its byte
+    // budget); the listed fields still have to be right.
+    const wrong = { ...report, checks: [{ ...report.checks[0], status: 'nowhere' }] }
     assert.ok((await validate(wrong)).issues?.length, 'a listed field still has to be right')
   } finally { await client.close() }
 })
